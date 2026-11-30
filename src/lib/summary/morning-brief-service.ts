@@ -357,7 +357,7 @@ export async function loadMorningBriefReport(
     purchasePlanning: summarizePurchasePlanning(purchasePlanning),
     sales: salesSummary,
     fruitFinancial: produceFinancial.fruit,
-    ...(reportScope === "fruit" ? { fruitCoverage: fruitCoverage(produceRows, produceFinancial, unassignedRows) } : {}),
+    ...(reportScope === "fruit" ? { fruitCoverage: fruitCoverage(produceRows, produceFinancial, unassignedRows, summarizePurchasePlanning(purchasePlanning)) } : {}),
     produceFinancial,
     houseStock,
     whiteSheetStatus,

@@ -1,7 +1,7 @@
 import React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { formatThaiDate } from "@/lib/date";
-import { morningBriefProductIdentity, morningBriefUnassignedLines, fruitCoverageLines, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
+import { morningBriefProductIdentity, morningBriefUnassignedLines, fruitCoverageLines, fruitCoverageNeedsReview, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
 import { PRODUCE_SECTIONS, PRODUCE_SECTION_LABEL, produceSectionOf } from "@/lib/summary/produce-section";
 
 function bahtFromSatang(satang: number): string {
@@ -593,7 +593,7 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
           </View>)}
         </View>
       </View>
-      {report.fruitCoverage?.outside.count || report.fruitCoverage?.all.unknown || report.fruitCoverage?.withdrawalDeltaSatang || report.fruitCoverage?.returnDeltaSatang || report.unassigned?.transactionCount
+      {fruitCoverageNeedsReview(report)
         ? <Text style={[F.note,{marginTop:4}]}>มีข้อมูลนอกยอดผลไม้หรือส่วนต่างที่ต้องตรวจ กรุณาดูหน้าตรวจข้อมูลท้ายรายงาน</Text> : null}
       {marketLabels.length > 0 ? <>
         <View wrap={false} minPresenceAhead={32}>
@@ -652,10 +652,10 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
       })}
       <DataFooter generatedText={generatedText} compact />
     </Page> : null}
-    {(report.fruitCoverage?.outside.count || report.fruitCoverage?.all.unknown || report.fruitCoverage?.withdrawalDeltaSatang
-      || report.fruitCoverage?.returnDeltaSatang || report.unassigned?.transactionCount) ? <Page size="A4" orientation="landscape" style={[S.page, F.page]} wrap>
+    {fruitCoverageNeedsReview(report) ? <Page size="A4" orientation="landscape" style={[S.page, F.page]} wrap>
       <Text style={F.title}>ตรวจข้อมูลนอกยอดผลไม้ - {date}</Text>
       {fruitCoverageLines(report).map((line,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{line}</Text>)}
+      {(report.fruitCoverage?.stockDifferences ?? []).map((item,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{item.name} ({item.unit}) ต้นทาง {qty(item.rawQuantity)} / รายงาน {stockQuantity(item.reportQuantity)}</Text>)}
       {(report.fruitCoverage?.details ?? []).map((item,index)=><View key={index} wrap={false} style={{marginTop:8}}>
         <Text style={F.note}>{item.market} - {item.name} ({item.unit}) - {PRODUCE_SECTION_LABEL[item.section]} - {item.count} รายการ</Text>
         <Text style={S.explanationText}>เบิก {bahtFromSatang(item.withdrawalSatang)} บาท / คืน {bahtFromSatang(item.returnSatang)} บาท / คืนเสีย {bahtFromSatang(item.damageSatang)} บาท{item.unknown ? ` / ข้อมูลไม่ครบ ${item.unknown} รายการ` : ""}</Text>

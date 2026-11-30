@@ -22,15 +22,28 @@ function display(t: Money) {
     returnSatang: Number(scaledToSatang(t.returned)), damageSatang: Number(scaledToSatang(t.damaged)) };
 }
 /** Read-only audit of original rows. Classification does not approve a product match. */
-export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBriefReport["produceFinancial"], unassignedRows: readonly SourceRow[] = []) {
+export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBriefReport["produceFinancial"], unassignedRows: readonly SourceRow[] = [], planning?: MorningBriefReport["purchasePlanning"]) {
   const all = empty(), fruit = empty(), outside = empty(), unassigned = empty();
   const details = new Map<string, Money>();
+  const rawStock = new Map<string, number>();
+  const stockKey = (name: string, unit: string) => JSON.stringify([name, unit === "โล" ? "กก." : unit]);
+  let invalidStockRows = 0;
   for (const row of rows) {
     add(all, row);
     const name = row.product_name?.trim() || "(ไม่ระบุชื่อ)";
     const unit = row.unit?.trim() || "(ไม่ระบุหน่วย)";
     const section = produceSectionOf(morningBriefProductIdentity(name, unit).productName);
-    if (section === "fruit") { add(fruit, row); continue; }
+    if (section === "fruit") {
+      add(fruit, row);
+      if (baseTransactionType(row.transaction_type) === "คืน") {
+        if (row.quantity == null || !Number.isFinite(Number(row.quantity)) || Number(row.quantity) < 0 || !row.unit?.trim() || !row.product_name?.trim()) invalidStockRows++;
+        else {
+          const key = stockKey(morningBriefProductIdentity(name, unit).productName, unit);
+          rawStock.set(key, (rawStock.get(key) ?? 0) + Math.round(Number(row.quantity) * 1000));
+        }
+      }
+      continue;
+    }
     add(outside, row);
     const key = JSON.stringify([row.market_name ?? "(ไม่ระบุตลาด)", name, unit, section]);
     const item = details.get(key) ?? empty();
@@ -43,9 +56,24 @@ export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBrie
     const group = unresolvedMarkets.get(name) ?? empty();
     add(group, row); unresolvedMarkets.set(name, group);
   }
+  const plannedStock = new Map<string, number | null>();
+  let duplicateStockKeys = 0;
+  if (planning) for (const group of Object.values(planning)) for (const item of group.items ?? []) {
+    const identity = morningBriefProductIdentity(item.productName, item.unit);
+    if (produceSectionOf(identity.productName) !== "fruit") continue;
+    const key = stockKey(identity.productName, item.unit);
+    if (plannedStock.has(key)) duplicateStockKeys++;
+    plannedStock.set(key, item.marketStockQuantity == null ? null : Math.round(item.marketStockQuantity * 1000));
+  }
+  const stockDifferences = planning ? [...new Set([...rawStock.keys(), ...plannedStock.keys()])].flatMap(key => {
+    const raw = rawStock.get(key) ?? 0, planned = plannedStock.get(key) ?? null;
+    if (raw === (planned ?? 0) && (raw === 0 || planned !== null)) return [];
+    const [name, unit] = JSON.parse(key) as [string,string];
+    return [{name, unit, rawQuantity:raw/1000, reportQuantity:planned === null ? null : planned/1000}];
+  }) : [];
   const a=display(all), f=display(fruit), o=display(outside);
   const reportW=financial?.fruit?.withdrawalValueSatang ?? 0, reportR=financial?.fruit?.goodReturnValueSatang ?? 0;
-  return { all:a, fruit:f, outside:o, unassigned:display(unassigned), unassignedMarkets:[...unresolvedMarkets].map(([market,total])=>({market,...display(total)})), withdrawalDeltaSatang:f.withdrawalSatang-reportW, returnDeltaSatang:f.returnSatang-reportR,
+  return { stockDifferences, duplicateStockKeys, invalidStockRows, all:a, fruit:f, outside:o, unassigned:display(unassigned), unassignedMarkets:[...unresolvedMarkets].map(([market,total])=>({market,...display(total)})), withdrawalDeltaSatang:f.withdrawalSatang-reportW, returnDeltaSatang:f.returnSatang-reportR,
     details:[...details].map(([key,value])=>{const [market,name,unit,section]=JSON.parse(key) as [string,string,string,"vegetable"|"other"];return {market,name,unit,section,...display(value)};})
       .sort((a,b)=>a.name.localeCompare(b.name,"th")||a.unit.localeCompare(b.unit,"th")) };
 }

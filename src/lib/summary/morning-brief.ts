@@ -310,6 +310,14 @@ export interface MorningBriefReport {
 }
 
 /** Review evidence appears once in Fruit/authorized combined context, outside assigned totals. */
+export function fruitCoverageNeedsReview(report: MorningBriefReport): boolean {
+  const c = report.fruitCoverage;
+  return Boolean(report.unassigned?.transactionCount || (c && (
+    c.outside.count || c.all.unknown || c.unassigned.count || c.withdrawalDeltaSatang || c.returnDeltaSatang
+    || c.stockDifferences.length || c.duplicateStockKeys || c.invalidStockRows
+  )));
+}
+
 export function fruitCoverageLines(report: MorningBriefReport): string[] {
   const c = report.fruitCoverage;
   if (report.reportScope !== "fruit" || !c || (!c.all.count && !c.unassigned.count)) return [];
@@ -322,6 +330,7 @@ export function fruitCoverageLines(report: MorningBriefReport): string[] {
   if(c.withdrawalDeltaSatang || c.returnDeltaSatang) lines.push(`ตรวจส่วนต่างยอดรายงานกับข้อมูลดิบ: เบิก ${money(c.withdrawalDeltaSatang)} บาท / คืน ${money(c.returnDeltaSatang)} บาท (รวมผลปัดเศษ)`);
   if(c.unassigned.count) lines.push(`รอตรวจขอบเขตตลาด ${c.unassigned.count} รายการ (ไม่รวมยอดข้างต้น): เบิก ${money(c.unassigned.withdrawalSatang)} บาท / คืน ${money(c.unassigned.returnSatang)} บาท / คืนเสีย ${money(c.unassigned.damageSatang)} บาท`);
   if(c.unassigned.unknown) lines.push(`ข้อมูลรอตรวจขอบเขตมี ${c.unassigned.unknown} รายการที่มูลค่าหรือประเภทไม่ครบ`);
+  if(c.stockDifferences.length || c.duplicateStockKeys || c.invalidStockRows) lines.push(`ตรวจยอดคงเหลือ: ต่างจากต้นทาง ${c.stockDifferences.length} รายการ / ชื่อหน่วยซ้ำ ${c.duplicateStockKeys} รายการ / ข้อมูลจำนวนไม่ครบ ${c.invalidStockRows} รายการ`);
   if(c.all.unknown) lines.push(`พบ ${c.all.unknown} รายการที่มูลค่าหรือประเภทไม่ครบ ยอดดิบแสดงเฉพาะส่วนที่คำนวณได้`);
   return lines;
 }
