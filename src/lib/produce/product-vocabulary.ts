@@ -25,6 +25,7 @@
 import { boundedEditDistance, normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName, PRODUCT_ALIASES } from "@/lib/summary/remaining-fruit";
 import { PRODUCT_CODE_ENTRIES } from "./product-code/dictionary";
+import { approvedSpellingForUnit } from "./approved-product-spellings";
 
 export interface ProductVocabularySuggestion {
   readonly productCode: string;
@@ -239,6 +240,8 @@ export function canonicalProduceProductIdentity(
   rawName: string,
   rawUnit: string | null | undefined,
 ): string {
+  const reviewedSpelling = approvedSpellingForUnit(rawName, rawUnit);
+  if (reviewedSpelling) return reviewedSpelling;
   const packaged = canonicalProduceProductName(rawName, rawUnit);
   const corrected = resolveSafeAutoCorrectProductName(packaged);
   if (corrected) return corrected.canonicalName;

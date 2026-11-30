@@ -28,6 +28,7 @@ const SPECIAL_VEGETABLE: ReadonlySet<string> = new Set(["บวบหอมแ�
 
 /** Business-approved Morning Brief classifications for exact field spellings. */
 const BUSINESS_FRUIT: ReadonlySet<string> = new Set([
+  "ส้มโอเชี่ยน", "แคนตาลูป",
   "กล้วยน้ำหว้า",
   "ลูกพลุน",
   "ลูกพรุน",

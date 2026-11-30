@@ -32,6 +32,7 @@ import {
 } from "@/lib/produce/business-fingerprint";
 import { supersedeReplacedPendingGenerations } from "@/lib/produce/pending-supersession";
 import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { productNameWarningText } from "@/lib/produce/product-name-warning";
 import { loadHistoricalWithdrawalCandidates } from "@/lib/produce/historical-withdrawal-candidates";
 import { buildSeedFromStructuredMetadata } from "@/lib/parsers/weigh-session/seed";
 import {
@@ -691,8 +692,9 @@ export async function finalizePendingGeneration(
         ...(hiddenCorrections > 0 ? [`…และอีก ${hiddenCorrections} รายการ`] : []),
       ].join("\n")
     : "";
+  const nameWarning = productNameWarningText(entryGateReconciliation);
   const notificationPayload = buildPriceAdvisoryNotification(
-    `${notificationBase}${correctionNotice}`,
+    `${notificationBase}${correctionNotice}${nameWarning ? "\n\n" + nameWarning : ""}`,
     entryGateAdvisories,
   );
 
