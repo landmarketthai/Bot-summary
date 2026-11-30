@@ -1,7 +1,7 @@
 import React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { formatThaiDate } from "@/lib/date";
-import { morningBriefProductIdentity, morningBriefUnassignedLines, fruitCoverageLines, fruitCoverageNeedsReview, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
+import { morningBriefProductIdentity, morningBriefUnassignedLines, fruitCoverageLines, fruitCoverageNeedsReview, documentNetLine, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
 import { PRODUCE_SECTIONS, PRODUCE_SECTION_LABEL, produceSectionOf } from "@/lib/summary/produce-section";
 
 function bahtFromSatang(satang: number): string {
@@ -482,7 +482,7 @@ const F = StyleSheet.create({
 const FRUIT_MARKET_COLUMNS = [
   { width: "34%", color: "#F4F5F7", label: "ตลาด/ผู้ขาย" },
   { width: "22%", color: "#E0EEFB", label: "เบิกไปขาย (บาท)" },
-  { width: "22%", color: "#FFF0BF", label: "ยอดตามเบิก-คืน (บาท)" },
+  { width: "22%", color: "#FFF0BF", label: "ยอดขายยืนยัน (บาท)" },
   { width: "22%", color: "#DDF1DE", label: "ชั่งคืนดี (บาท)" },
 ];
 const FRUIT_STOCK_COLUMNS = [
@@ -583,7 +583,7 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
         {previewLabel ? <Text style={[F.note, { marginBottom: 4 }]}>{previewLabel}</Text> : null}
         <View style={F.hero}>
           <Text style={F.heroValue}>{moneyWithUnit(sales)}</Text>
-          <Text style={F.note}>{sales == null ? "ยังไม่มีข้อมูลสำหรับสรุปยอดขาย" : "ยอดขายผลไม้ตามข้อมูลที่บันทึก"}</Text>
+          <Text style={F.note}>{sales == null ? "ยังไม่มีข้อมูลสำหรับสรุปยอดขาย" : "ยอดขายผลไม้ที่ผ่านเกณฑ์ยืนยันของระบบ"}</Text>
         </View>
         <View style={F.cards}>
           {cards.map(({ label, value, color }, index) => <View key={label} style={[F.card, { backgroundColor: color }]}>
@@ -593,6 +593,7 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
           </View>)}
         </View>
       </View>
+      {documentNetLine(report) ? <Text style={[F.note,{marginTop:4}]}>{documentNetLine(report)}</Text> : null}
       {fruitCoverageNeedsReview(report)
         ? <Text style={[F.note,{marginTop:4}]}>มีข้อมูลนอกยอดผลไม้หรือส่วนต่างที่ต้องตรวจ กรุณาดูหน้าตรวจข้อมูลท้ายรายงาน</Text> : null}
       {marketLabels.length > 0 ? <>
@@ -775,6 +776,7 @@ export function MorningBriefA4Doc({ report, generatedAt, previewLabel }: { repor
         {report.reportScope !== "vegetable" && report.unassigned?.transactionCount ? <Text style={S.dailyOverviewWarning}>มีรายการยังไม่จัดขอบเขต {report.unassigned.transactionCount} รายการ • ดูหน้ารอตรวจ</Text> : null}
         {showDataQuality && report.sales.pendingReviewSalesSatang !== 0 ? <Text style={S.dailyOverviewDetails}>ยอดขายคำนวณได้ (รวมรอตรวจ) {bahtFromSatang(report.sales.totalSalesSatang)} บาท</Text> : null}
       </View>
+      {documentNetLine(report) ? <Text style={S.dailyOverviewDetails}>{documentNetLine(report)}</Text> : null}
       <FinancialKpis label="รวมทุกสินค้า" financial={combined} showDataQuality={showDataQuality} />
       <DataFooter generatedText={generatedText} />
     </Page>

@@ -21,6 +21,12 @@ function display(t: Money) {
   return { count: t.count, unknown: t.unknown, withdrawalSatang: Number(scaledToSatang(t.withdrawal)),
     returnSatang: Number(scaledToSatang(t.returned)), damageSatang: Number(scaledToSatang(t.damaged)) };
 }
+/** Raw document money in assigned scope, independent of sales confirmation. */
+export function documentTotals(rows: readonly SourceRow[]) {
+  const total=empty();
+  for(const row of rows)add(total,row);
+  return {...display(total),netSatang:total.unknown||!total.count?null:Number(scaledToSatang(total.withdrawal-total.returned-total.damaged))};
+}
 /** Read-only audit of original rows. Classification does not approve a product match. */
 export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBriefReport["produceFinancial"], unassignedRows: readonly SourceRow[] = [], planning?: MorningBriefReport["purchasePlanning"]) {
   const all = empty(), fruit = empty(), outside = empty(), unassigned = empty();

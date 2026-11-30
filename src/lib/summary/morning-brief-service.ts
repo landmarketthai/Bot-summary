@@ -30,7 +30,7 @@ import {
 
 import { PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
 
-import { fruitCoverage } from "./fruit-coverage";
+import { fruitCoverage, documentTotals } from "./fruit-coverage";
 
 type Supabase = SupabaseClient<Database>;
 type HouseRow = Database["public"]["Tables"]["physical_inventory_items"]["Row"];
@@ -353,6 +353,7 @@ export async function loadMorningBriefReport(
       sourceTransactions: produceRows.map((row) => ({ id: row.id, sessionId: row.session_id, accountabilityRoundId: row.accountability_round_id })),
     } : {}),
     businessDate,
+    ...(reportScope ? { documentTotals: documentTotals(produceRows) } : {}),
     ...(unassigned ? { unassigned } : {}),
     purchasePlanning: summarizePurchasePlanning(purchasePlanning),
     sales: salesSummary,
