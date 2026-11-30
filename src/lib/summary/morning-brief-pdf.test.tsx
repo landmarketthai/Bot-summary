@@ -116,24 +116,31 @@ describe("Morning Brief A4 PDF", () => {
     expect(JSON.stringify(reference)).not.toContain("private-source");
     expect(JSON.stringify(scoped)).toBe(before);
   });
-  test("keeps the fruit PDF clean while preserving unassigned review in the reference", async () => {
+  test("keeps fruit cover separate and exposes unassigned review in appendix and reference", async () => {
     const scoped = await loadMorningBriefReport(scopeFixture({ alias: "พาซิโอ้" }).client, DATE, "fruit");
     const snapshot = JSON.stringify(scoped);
     const doc = MorningBriefA4Doc({ report: scoped, generatedAt: new Date("2026-11-17T07:00:00Z") });
     const text = collectText(doc);
     expect(text).toContain("80.00");
-    for (const excluded of ["รายการรอตรวจขอบเขต", "140.00", "680.00"]) expect(text).not.toContain(excluded);
+    const tree = (doc.type as (props: typeof doc.props) => React.ReactElement<{children: React.ReactNode}>)(doc.props);
+    const [cover, , appendix] = React.Children.toArray(tree.props.children).map(collectText);
+    for (const excluded of ["140.00", "680.00"]) expect(cover).not.toContain(excluded);
+    expect(appendix).toContain("ตรวจข้อมูลนอกยอดผลไม้");
+    expect(appendix).toContain("ยังไม่จัดขอบเขต");
+    expect(appendix).toContain("140.00");
+    expect(appendix).toContain("ผักบุ้ง");
     const reference = buildMorningBriefReferenceData(scoped, new Date(), { bucket: "synthetic", path: "synthetic.pdf", filename: "synthetic.pdf" });
     expect(reference.report.unassigned).toEqual(scoped.unassigned);
     expect(reference.report.sales).toEqual(scoped.sales);
     registerFonts();
     const bytes = await renderToBuffer(doc);
-    expect((bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(2);
+    expect((bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(3);
     expect(JSON.stringify(scoped)).toBe(snapshot);
   });
   test("stock-only evidence does not create an empty market page", async () => {
     const scoped = await loadMorningBriefReport(scopeFixture().client, DATE, "fruit");
     scoped.sales = { ...scoped.sales, confirmedSalesSatang: 0, totalSalesSatang: 0, markets: [] };
+    scoped.fruitCoverage = undefined; // The fixture replaces source-derived totals.
     scoped.produceFinancial = {};
     scoped.fruitFinancial = undefined;
     scoped.produceReadiness = { transactionCount: 1, markets: [] };
@@ -292,7 +299,7 @@ describe("Morning Brief A4 PDF", () => {
         expect(width).toBeCloseTo(841.89, 1);
         expect(height).toBeCloseTo(595.28, 1);
       }
-      expect((pdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(scope === "fruit" ? 2 : 3);
+      expect((pdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(3); // Fruit now includes the non-fruit review appendix.
       expect(JSON.stringify(fixture)).toBe(snapshot);
     });
   }
