@@ -30,6 +30,8 @@ import {
 
 import { PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
 
+import { fruitCoverage } from "./fruit-coverage";
+
 type Supabase = SupabaseClient<Database>;
 type HouseRow = Database["public"]["Tables"]["physical_inventory_items"]["Row"];
 
@@ -355,6 +357,7 @@ export async function loadMorningBriefReport(
     purchasePlanning: summarizePurchasePlanning(purchasePlanning),
     sales: salesSummary,
     fruitFinancial: produceFinancial.fruit,
+    ...(reportScope === "fruit" ? { fruitCoverage: fruitCoverage(produceRows, produceFinancial, unassignedRows, summarizePurchasePlanning(purchasePlanning)) } : {}),
     produceFinancial,
     houseStock,
     whiteSheetStatus,

@@ -76,12 +76,13 @@ describe.skipIf(!available)("Morning Brief V3 real PostgreSQL", () => {
     await db.exec("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;");
     await db.exec(readFileSync(`${ROOT}/supabase/migrations/20261117090000_morning_brief_v3.sql`, "utf8"));
     await db.exec(readFileSync(`${ROOT}/supabase/migrations/20261127043809_move_fruit_morning_brief_slot_1200_to_1000_bangkok.sql`, "utf8"));
+    await db.exec(readFileSync(`${ROOT}/supabase/migrations/20261127090000_morning_brief_sapphan_reporting_alias.sql`, "utf8"));
   }, 30_000);
   beforeEach(async () => { await db.exec("TRUNCATE accountability_rounds,produce_transactions_all,pending_sessions,morning_brief_deliveries,morning_brief_checks,morning_brief_private.morning_brief_dispatch_config,morning_brief_private.morning_brief_cron_backup,cron.job,mock_http;"); }, 15_000);
   afterAll(async () => { if (db) await db.drop(); }, 15_000);
 
   test("SQL and reporting identities agree, including targeted spelling and missing aliases", async () => {
-    for (const label of [...REVIEWED_MARKET_LABELS, ...Object.keys(REVIEWED_MARKET_ALIASES), "หนูเล็ก-พาซีโอ้", "Pasio", "คนอื่น-พาซีโอ้", "พาซีโอ้ ผัก"]) {
+    for (const label of [...REVIEWED_MARKET_LABELS, ...Object.keys(REVIEWED_MARKET_ALIASES), "หนูเล็ก-พาซีโอ้", "Pasio", "คนอื่น-พาซีโอ้", "พาซีโอ้ ผัก", "ทรัพย์พันธ์", " ทรัพย์พันธ์ "]) {
       expect(await db.scalar(`SELECT coalesce(public.morning_brief_market(${quote(label)}),'')`)).toBe(morningBriefMarket(label));
     }
     expect(await db.scalar("SELECT morning_brief_market('พาซีโอ้','หนูเล็ก')")).toBe("พาซิโอ้ผัก");

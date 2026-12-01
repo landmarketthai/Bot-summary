@@ -8,7 +8,7 @@ export function morningBriefMarket(value: string | null | undefined, seller?: st
   }
   if (seller?.normalize("NFC").trim() === "หนูเล็ก"
     && ["พาซีโอ้", "พาซิโอ้", "พาสิโอ้"].includes(value?.normalize("NFC").trim() ?? "")) return "พาซิโอ้ผัก";
-  const label = canonicalMarketLabel(value);
+  const label = canonicalMarketLabel(value?.normalize("NFC").trim() === "ทรัพย์พันธ์" ? "ทรัพย์พัน" : value);
   if (isQaMarketLabel(label)) return "";
   // Bare Pasio has multiple businesses; unknown spellings are not fruit by default.
   return label !== "พาซิโอ้" && REVIEWED_MARKET_LABELS.includes(label) ? label : "";

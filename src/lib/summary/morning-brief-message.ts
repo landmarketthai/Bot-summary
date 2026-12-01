@@ -12,7 +12,7 @@ import type {
 } from "@/lib/summary/morning-brief";
 
 import { PRODUCE_SECTIONS, PRODUCE_SECTION_LABEL } from "@/lib/summary/produce-section";
-import { morningBriefUnassignedLines } from "./morning-brief";
+import { morningBriefUnassignedLines, fruitCoverageLines } from "./morning-brief";
 
 export const MORNING_BRIEF_TITLE = "🌅 สรุปเช้า";
 export const MORNING_BRIEF_OVERFLOW_NOTICE =
@@ -194,6 +194,7 @@ export function buildMorningBriefBlocks(report: MorningBriefReport): string[] {
     `${MORNING_BRIEF_TITLE}${report.reportScope ? ` (${report.reportScope === "fruit" ? "ผลไม้" : "ผัก"})` : ""} — ${formatThaiDate(report.businessDate)}`,
     buildSalesBlock(report),
     ...morningBriefUnassignedLines(report),
+    ...fruitCoverageLines(report),
     ...buildProduceFinancialBlocks(report),
     ...(readinessBlock ? [readinessBlock] : []),
     ...(whiteSheetDataBlock ? [whiteSheetDataBlock] : []),
