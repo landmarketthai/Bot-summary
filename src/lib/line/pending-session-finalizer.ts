@@ -34,8 +34,7 @@ import { supersedeReplacedPendingGenerations } from "@/lib/produce/pending-super
 import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import { productNameWarningText } from "@/lib/produce/product-name-warning";
 import { countCodePoints, LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS } from "@/lib/summary/line-chunking";
-import { getConfiguredSemanticNameAdvice, selectNameAdviceRequest } from "@/lib/produce/semantic-name-advice";
-import { approvedSpellingCompatibility } from "@/lib/produce/approved-spelling-compatibility";
+import { excludeSensitiveNameIssues, getConfiguredSemanticNameAdvice, selectNameAdviceRequest } from "@/lib/produce/semantic-name-advice";
 import { loadHistoricalWithdrawalCandidates } from "@/lib/produce/historical-withdrawal-candidates";
 import { buildSeedFromStructuredMetadata } from "@/lib/parsers/weigh-session/seed";
 import {
@@ -670,9 +669,6 @@ export async function finalizePendingGeneration(
       : { ...item, product_name: canonicalName };
   });
   const persistedParsed: WeighSession = { ...parsed, items: persistedItems };
-  const spellingCompatibility = approvedSpellingCompatibility(persistedParsed);
-  if(spellingCompatibility.overflow) validationErrors.push("รายการมีรูปแบบชื่อเดิมหลายแบบเกินขอบเขตตรวจซ้ำ โปรดให้ผู้ดูแลตรวจเอกสารก่อนบันทึก");
-
   const rawMessageId = await findCloseRawMessageId(supabase, snapshot);
   if (!rawMessageId) validationErrors.push("close raw message was not found");
 
@@ -698,7 +694,8 @@ export async function finalizePendingGeneration(
         ...(hiddenCorrections > 0 ? [`…และอีก ${hiddenCorrections} รายการ`] : []),
       ].join("\n")
     : "";
-  const nameAdvice = validationErrors.length === 0 ? await nameAdvisor(entryGateReconciliation) : null;
+  const safeNameIssues = excludeSensitiveNameIssues(entryGateReconciliation,[parsed.staff_name,parsed.sender_name,parsed.session_title]);
+  const nameAdvice = validationErrors.length === 0 && safeNameIssues.length ? await nameAdvisor(safeNameIssues) : null;
   const nameWarning = productNameWarningText(entryGateReconciliation, nameAdvice);
   const nameWarningSuffix = nameWarning ? "\n\n" + nameWarning : "";
   const notificationPayload = buildPriceAdvisoryNotification(
@@ -789,7 +786,6 @@ export async function finalizePendingGeneration(
     ...weighSessionCompatibilityFingerprints(persistedParsed),
     computeSessionHash(parsed),
     ...weighSessionCompatibilityFingerprints(parsed),
-    ...spellingCompatibility.hashes,
   ])].filter((fingerprint) => fingerprint !== businessFingerprint);
   const result = await service.tryFinalizeGeneration(
     snapshot.session_key,

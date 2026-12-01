@@ -23,6 +23,8 @@ import { parseWeighSession } from "@/lib/parsers/weigh-session/parser";
 import type { WeighSession } from "@/lib/parsers/weigh-session/types";
 import { computeSessionHash } from "@/lib/line/session-dedup-service";
 import { weighSessionCompatibilityFingerprints } from "@/lib/produce/business-fingerprint";
+import { APPROVED_PRODUCT_SPELLINGS, approvedSpellingForUnit } from "./approved-product-spellings";
+import { normalizeProductName, PRODUCT_ALIASES } from "@/lib/summary/remaining-fruit";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const WIN_PSQL = "C:\\Program Files\\PostgreSQL\\17\\bin\\psql.exe";
@@ -84,7 +86,7 @@ async function scalar(sql: string): Promise<string> {
 }
 
 async function apply(file: string): Promise<void> {
-  const result = await psql(["-v", "ON_ERROR_STOP=1", "-f", file]);
+  const result = await psql(["-v", "ON_ERROR_STOP=1", "-f", "-"], DATABASE, (await Bun.file(file).text()).replace(/\r\n/g, "\n"));
   expect(result.code, `${file}\n${result.stderr}\n${result.stdout}`).toBe(0);
 }
 
@@ -206,7 +208,16 @@ async function activeSessionCount(seller: string, market: string): Promise<numbe
       AND session_date = ${q(ISO_DATE)}::date AND voided_at IS NULL`));
 }
 
+
+const spellingRows = (count:number, old=false):Row[] => {
+  const canonical=[["ส้มโอเชี่ยน","โล"],["องุ่นคิมสัน","โล"],["ฝรั่ง","โล"],["เซียนท้อ","โล"],["แอปเปิ้ลเขียว","ลูก"],["แคนตาลูป","ลูก"]];
+  const aliases=[["ส้มโอเซี่ยน","โล"],["องุ่นคืมสัน","โล"],["ฝรัง","โล"],["เซียนทัอ","โล"],["แอปเปิัลเขียว","ลูก"],["แคนตาลุป","ลูก"]];
+  return Array.from({length:count},(_,i)=>{const [product,unit]=(old?aliases:canonical)[i%6]!;return {product,unit,price:20+i,quantity:2+i};});
+};
+let preAliasSessionId:string;
+
 const pgAvailable = await probe();
+if(!pgAvailable&&process.env.REQUIRE_APPROVED_SPELLING_POSTGRES==="1")throw Error("approved spelling PostgreSQL harness required; no skip");
 let databaseCreated = false;
 
 describe.skipIf(!pgAvailable)("finalized Produce session replacement lifecycle on PostgreSQL 17", () => {
@@ -215,6 +226,7 @@ describe.skipIf(!pgAvailable)("finalized Produce session replacement lifecycle o
     const created = await psql(["-d", "postgres", "-c", `CREATE DATABASE ${DATABASE}`], "postgres");
     expect(created.code, created.stderr).toBe(0);
     databaseCreated = true;
+    await scalar("DO $roles$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $roles$; DO $roles$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $roles$; DO $roles$ BEGIN CREATE ROLE service_role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $roles$; SELECT 1");
     await apply(join(ROOT, "supabase", "tests", "produce_fingerprint_compatibility_bootstrap.sql"));
     await apply(join(ROOT, "supabase", "migrations", "20260806111646_pending_session_runtime_environment.sql"));
     await apply(join(ROOT, "supabase", "tests", "produce_withdrawal_containment_bootstrap.sql"));
@@ -225,6 +237,9 @@ describe.skipIf(!pgAvailable)("finalized Produce session replacement lifecycle o
     await apply(join(ROOT, "supabase", "migrations", "20260817090858_produce_historical_withdrawal_containment.sql"));
     await apply(join(ROOT, "supabase", "migrations", "20260825092015_produce_finalized_session_replacement_lifecycle.sql"));
     await apply(join(ROOT, "supabase", "migrations", "20261007060911_produce_nonblocking_item_count.sql"));
+    const old = await submit(document("ทดสอบเก่า","ตลาดจำลอง",spellingRows(100,true)));
+    expect(old.status).toBe("finalized");preAliasSessionId=old.session_id!;
+    await apply(join(ROOT, "supabase", "migrations", "20261201093545_produce_approved_spelling_duplicate_guard.sql"));
   }, 120_000);
 
   afterAll(async () => {
@@ -459,4 +474,63 @@ describe.skipIf(!pgAvailable)("finalized Produce session replacement lifecycle o
     // Exactly one active session for this identity — the winner's.
     expect(await activeSessionCount(seller, market)).toBe(1);
   }, 30_000);
+  test("approved spelling guard rejects pre-migration 100-item resend without expanding hashes",async()=>{
+    const before=await produceSessionCount();
+    const doc=document("ทดสอบเก่า","ตลาดจำลอง",spellingRows(100));
+    expect(doc.items.length).toBe(100);
+    const r=await submit(doc);
+    expect(r).toMatchObject({status:"duplicate",reason:"approved_spelling_duplicate",session_id:preAliasSessionId});
+    expect(await produceSessionCount()).toBe(before);
+    expect(await scalar("SELECT count(*) FROM public.produce_items WHERE session_id="+q(preAliasSessionId)+"::uuid")).toBe("100");
+    expect(await scalar("SELECT product_name FROM public.produce_items WHERE session_id="+q(preAliasSessionId)+"::uuid AND item_number=1")).toBe("ส้มโอเซี่ยน");
+  });
+  test("valid 100-item canonical document persists, reordered alias resend is duplicate",async()=>{
+    const before=await produceSessionCount();
+    const a=await submit(document("ทดสอบยาว","ตลาดจำลอง",spellingRows(100)));
+    expect(a.status).toBe("finalized");
+    const b=await submit(document("ทดสอบยาว","ตลาดจำลอง",spellingRows(100,true).reverse()));
+    expect(b).toMatchObject({status:"duplicate",reason:"approved_spelling_duplicate",session_id:a.session_id});
+    expect(await produceSessionCount()).toBe(before+1);
+  });
+  test("two concurrent aliases from different LINE sources persist exactly once",async()=>{
+    const before=await produceSessionCount();
+    const a=await seedPending("synthetic-source-A");const b=await seedPending("synthetic-source-B");
+    const left=document("ทดสอบแข่ง","ตลาดจำลอง",spellingRows(69));
+    const right=document("ทดสอบแข่ง","ตลาดจำลอง",spellingRows(69,true));
+    const results=await Promise.all([scalar(finalizeSql(a.sessionKey,a.generation,a.rawMessageId,left)),scalar(finalizeSql(b.sessionKey,b.generation,b.rawMessageId,right))]);
+    expect(results.map(x=>JSON.parse(x).status).sort()).toEqual(["duplicate","finalized"]);
+    expect(await produceSessionCount()).toBe(before+1);
+  });
+  test("changed unit, price, quantity, market and intentional addition remain distinct",async()=>{
+    const base=spellingRows(8);
+    expect((await submit(document("ทดสอบต่าง","ตลาดจำลอง",base))).status).toBe("finalized");
+    for(const rows of [
+      base.map((x,i)=>i===0?{...x,unit:"ลูก"}:x),
+      base.map((x,i)=>i===0?{...x,price:x.price+1}:x),
+      base.map((x,i)=>i===0?{...x,quantity:x.quantity+1}:x),
+      base.map((x,i)=>i===0?{...x,product:"ส้มโอ"}:x),
+    ])expect((await submit(document("ทดสอบต่าง","ตลาดจำลอง",rows))).status).toBe("finalized");
+    expect((await submit(document("ทดสอบต่าง","ตลาดจำลองสอง",base))).status).toBe("finalized");
+    const additional={...document("ทดสอบต่าง","ตลาดจำลอง",base),session_kind:"additional" as const,declared_transaction_type:"เบิก" as const};
+    expect((await submit(additional)).status).toBe("finalized");
+    expect((await submit(additional)).status).toBe("finalized");
+  });
+  test("SQL identity matches eight approved aliases and the frozen legacy mapping",async()=>{
+    const pairs=APPROVED_PRODUCT_SPELLINGS.flatMap(x=>[x,{...x,unit:"หวี"}]);
+    const cases=[...pairs.map(x=>({name:x.alias,unit:x.unit,expected:approvedSpellingForUnit(x.alias,x.unit)??normalizeProductName(x.alias)})),...Object.keys(PRODUCT_ALIASES).map(name=>({name,unit:"หวี",expected:normalizeProductName(name)}))];
+    const expected=cases.map(x=>x.expected);
+    const payload=q(JSON.stringify(cases));
+    const got=JSON.parse(await scalar("SELECT jsonb_agg(public.produce_spelling_identity_v1(x->>'name',x->>'unit') ORDER BY ord)::text FROM jsonb_array_elements("+payload+"::jsonb) WITH ORDINALITY AS t(x,ord)"));
+    expect(got).toEqual(expected);
+  });
+  test("migration is idempotent and preserves service-only RPC privileges",async()=>{
+    const sig="public.try_finalize_pending_generation(text,uuid,text,integer,text,text,jsonb,jsonb,text[])";
+    const before=await scalar("SELECT md5(pg_get_functiondef("+q(sig)+"::regprocedure))");
+    await apply(join(ROOT,"supabase","migrations","20261201093545_produce_approved_spelling_duplicate_guard.sql"));
+    expect(await scalar("SELECT md5(pg_get_functiondef("+q(sig)+"::regprocedure))")).toBe(before);
+    expect(await scalar("SELECT has_function_privilege('anon','public.produce_spelling_lines_v1(jsonb)','EXECUTE')::text")).toBe("false");
+    expect(await scalar("SELECT has_function_privilege('authenticated','public.produce_spelling_lines_v1(jsonb)','EXECUTE')::text")).toBe("false");
+    expect(await scalar("SELECT has_function_privilege('service_role','public.produce_spelling_lines_v1(jsonb)','EXECUTE')::text")).toBe("true");
+  });
+
 });
