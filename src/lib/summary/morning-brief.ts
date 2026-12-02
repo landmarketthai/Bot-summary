@@ -280,6 +280,8 @@ export type MorningBriefWhiteSheetStatus = "entered" | "missing" | "unavailable"
 export type MorningBriefScope = "fruit" | "vegetable";
 
 export interface MorningBriefReport {
+  /** Recorded document totals for assigned scope only, not sales confirmation. */
+  documentTotals?: ReturnType<typeof import("./fruit-coverage").documentTotals>;
   /** Read-only raw source coverage for fruit-market reports. */
   fruitCoverage?: ReturnType<typeof import("./fruit-coverage").fruitCoverage>;
   /** Fruit/authorized combined context only; outside both assigned totals. */
@@ -309,6 +311,14 @@ export interface MorningBriefReport {
   reconciliation?: MorningBriefReconciliation;
 }
 
+export function documentNetLine(report:MorningBriefReport):string|null {
+  // Keep a fruit-only cover separate from outside/unassigned market evidence.
+  if(report.reportScope==="fruit" && (report.fruitCoverage?.outside.count || report.fruitCoverage?.unassigned.count))return null;
+  const total=report.documentTotals;
+  if(!total?.count)return null;
+  if(total.netSatang==null)return "ยอดตามเอกสารเบิก–คืน: ยังสรุปไม่ได้ (มูลค่าหรือประเภทไม่ครบ)";
+  return `ยอดตามเอกสารเบิก–คืน–คืนเสีย ${satangToBahtText(total.netSatang)} บาท (ไม่ใช่ยอดขายยืนยันแล้ว)`;
+}
 /** Review evidence appears once in Fruit/authorized combined context, outside assigned totals. */
 export function fruitCoverageNeedsReview(report: MorningBriefReport): boolean {
   const c = report.fruitCoverage;

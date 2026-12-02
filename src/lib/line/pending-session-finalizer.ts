@@ -32,6 +32,9 @@ import {
 } from "@/lib/produce/business-fingerprint";
 import { supersedeReplacedPendingGenerations } from "@/lib/produce/pending-supersession";
 import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { productNameWarningText } from "@/lib/produce/product-name-warning";
+import { countCodePoints, LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS } from "@/lib/summary/line-chunking";
+import { excludeSensitiveNameIssues, getConfiguredSemanticNameAdvice, selectNameAdviceRequest } from "@/lib/produce/semantic-name-advice";
 import { loadHistoricalWithdrawalCandidates } from "@/lib/produce/historical-withdrawal-candidates";
 import { buildSeedFromStructuredMetadata } from "@/lib/parsers/weigh-session/seed";
 import {
@@ -394,6 +397,7 @@ export async function finalizePendingGeneration(
   supabase: Supabase,
   snapshot: PendingSession,
   push: PushMessage = defaultPush,
+  nameAdvisor: typeof getConfiguredSemanticNameAdvice = getConfiguredSemanticNameAdvice,
 ): Promise<TryFinalizeResult> {
   if (snapshot.terminalized) {
     return { status: "skipped", reason: "already_terminalized" };
@@ -665,7 +669,6 @@ export async function finalizePendingGeneration(
       : { ...item, product_name: canonicalName };
   });
   const persistedParsed: WeighSession = { ...parsed, items: persistedItems };
-
   const rawMessageId = await findCloseRawMessageId(supabase, snapshot);
   if (!rawMessageId) validationErrors.push("close raw message was not found");
 
@@ -691,10 +694,15 @@ export async function finalizePendingGeneration(
         ...(hiddenCorrections > 0 ? [`…และอีก ${hiddenCorrections} รายการ`] : []),
       ].join("\n")
     : "";
+  const safeNameIssues = excludeSensitiveNameIssues(entryGateReconciliation,[parsed.staff_name,parsed.sender_name,parsed.session_title]);
+  const nameAdvice = validationErrors.length === 0 && safeNameIssues.length ? await nameAdvisor(safeNameIssues) : null;
+  const nameWarning = productNameWarningText(entryGateReconciliation, nameAdvice);
+  const nameWarningSuffix = nameWarning ? "\n\n" + nameWarning : "";
   const notificationPayload = buildPriceAdvisoryNotification(
     `${notificationBase}${correctionNotice}`,
     entryGateAdvisories,
-  );
+    LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS - countCodePoints(nameWarningSuffix),
+  ) + nameWarningSuffix;
 
   const transactionTypes = [...new Set(
     parsed.items.map((item) => item.transaction_type),
@@ -1184,9 +1192,16 @@ export async function finalizeDuePendingGenerations(
     errors: 0,
   };
 
+  const sweepStart = Date.now();
+  let aiAttempted = false;
+  const boundedAdvisor: typeof getConfiguredSemanticNameAdvice = async (issues) => {
+    if(aiAttempted || Date.now()-sweepStart>10000 || !selectNameAdviceRequest(issues))return null;
+    aiAttempted = true;
+    return getConfiguredSemanticNameAdvice(issues);
+  };
   for (const snapshot of due) {
     try {
-      const result = await finalizePendingGeneration(supabase, snapshot, push);
+      const result = await finalizePendingGeneration(supabase, snapshot, push, boundedAdvisor);
       if (result.status === "finalized") run.finalized += 1;
       else if (result.status === "duplicate") run.duplicate += 1;
       else if (result.status === "pending" && result.reason === "awaiting_confirmation") {

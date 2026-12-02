@@ -140,7 +140,7 @@ describe("Morning Brief A4 PDF", () => {
   test("stock-only evidence does not create an empty market page", async () => {
     const scoped = await loadMorningBriefReport(scopeFixture().client, DATE, "fruit");
     scoped.sales = { ...scoped.sales, confirmedSalesSatang: 0, totalSalesSatang: 0, markets: [] };
-    scoped.fruitCoverage = undefined; // The fixture replaces source-derived totals.
+    scoped.fruitCoverage = undefined; scoped.documentTotals = undefined; // The fixture replaces source-derived totals.
     scoped.produceFinancial = {};
     scoped.fruitFinancial = undefined;
     scoped.produceReadiness = { transactionCount: 1, markets: [] };
@@ -179,7 +179,7 @@ describe("Morning Brief A4 PDF", () => {
     expect(cover).toContain("สรุปยอดขายประจำวัน (ผลไม้) - 19 ตุลาคม 2569");
     expect(cover).toContain("19/10/2569 • พบ 5 ตลาด");
     expect(cover).toContain("ยอดขายตามรายงาน 51.50 บาท ยอดเบิกไปขาย 152.00 บาท ยอดชั่งคืนดี 100.50 บาท สต็อกบ้านเจ๊ - พร้อมขาย -");
-    expect(cover).toContain("ตลาด/ผู้ขาย เบิกไปขาย (บาท) ยอดตามเบิก-คืน (บาท) ชั่งคืนดี (บาท)");
+    expect(cover).toContain("ตลาด/ผู้ขาย เบิกไปขาย (บาท) ยอดขายยืนยัน (บาท) ชั่งคืนดี (บาท)");
     expect(cover).toContain("ตลาดทดสอบ1 32.00 11.50 20.50");
     expect(cover).toContain("รวมทุกตลาด 152.00 51.50 100.50");
     expect(cover).not.toContain("รายการผลไม้คงเหลือ");

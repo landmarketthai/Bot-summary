@@ -32,6 +32,7 @@ import {
   resolveUnitQuantity,
 } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName } from "@/lib/summary/remaining-fruit";
+import { isReviewedFieldSpelling } from "./approved-product-spellings";
 import { baseTransactionType } from "@/lib/summary/transactions";
 import {
   canonicalProduceProductIdentity,
@@ -496,7 +497,8 @@ function vocabularyExceptions(parsed: WeighSession): ProduceValidationReconcilia
     // A box-suffixed spelling is judged on the identity the master will use,
     // so the operator is not asked to vouch for a name the round already
     // treats as แอปเปิ้ล. The suggestion list still describes what they typed.
-    if (isApprovedProductName(canonicalProduceProductIdentity(name, item.unit))) continue;
+    const identity = canonicalProduceProductIdentity(name, item.unit);
+    if (isApprovedProductName(identity) || isReviewedFieldSpelling(identity, item.unit)) continue;
     exceptions.push({
       kind: "unknown_product_vocabulary",
       itemNumber: item.item_number,

@@ -19,7 +19,7 @@ export function morningBriefLayoutFixture(after: MorningBriefReport, markets: nu
     markets: Array.from({ length: markets }, (_, i) => ({ marketLabel: `ตลาดทดสอบ${i + 1}`,
       withdrawalValueSatang: value * 3 / markets, salesValueSatang: value / markets,
       goodReturnValueSatang: value * 2 / markets })) });
-  return { ...after, fruitCoverage: undefined, produceFinancial: { fruit: money(markets * 1000), vegetable: money(markets * 500), other: money(markets * 100) },
+  return { ...after, fruitCoverage: undefined, documentTotals: undefined, produceFinancial: { fruit: money(markets * 1000), vegetable: money(markets * 500), other: money(markets * 100) },
     fruitFinancial: money(markets * 1000),
     sales: { ...after.sales, confirmedSalesSatang: markets * 1600, totalSalesSatang: markets * 1600,
       pendingReviewSalesSatang: 0, adjustmentSatang: 0, excludedFromSalesCount: 0, valueAuthoritative: true,

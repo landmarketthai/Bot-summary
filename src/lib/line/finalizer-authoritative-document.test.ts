@@ -710,3 +710,59 @@ describe("safe product auto-correction reaches authoritative finalization", () =
     expect(payload).toContain("ข้อ 1: กระปิ → กะปิ");
   });
 });
+
+
+describe("approved field spelling and unknown-name notices", () => {
+  it("canonicalizes the approved alias in authoritative return finalization, without changing amounts", async () => {
+    const snapshot = guidedReturnSnapshot(["1.ส้มโอเซี่ยน40บาท", "2โล"].join("\n"));
+    const withdrawal = {accountability_round_id:ROUND_ID,product_name:"ส้มโอเชี่ยน",unit:"โล",quantity:5,price_per_unit:40,transaction_type:"เบิก"};
+    const db = new FinalizerDocDouble(guidedFlowTables(snapshot,[withdrawal]));
+    const closed = await closeGuidedReturn(db);
+    expect(closed.status).toBe("closed");
+    if (closed.status !== "closed") return;
+    const result=await finalizePendingGeneration(db.asClient(),closed.session,async()=>({}));
+    expect(result.status).toBe("finalized");
+    const call=db.rpcCalls.find(c=>c.name==="try_finalize_pending_generation");
+    const [persisted]=(call?.args.p_items??[]) as Row[];
+    expect(persisted).toMatchObject({product_name:"ส้มโอเชี่ยน",quantity:2,unit:"โล",price_per_unit:40});
+    const payload=String(db.rows("produce_session_notifications")[0]?.notification_payload);
+    expect(payload).toContain("ส้มโอเซี่ยน → ส้มโอเชี่ยน");
+    expect(payload).not.toContain("ตรวจสอบชื่อสินค้า");
+  });
+  it("retains an unknown name and sends a non-blocking warning after saving", async()=>{
+    const snapshot=guidedReturnSnapshot(["1.ผลไม้สมมติใหม่40บาท","2โล"].join("\n"));
+    const withdrawal={accountability_round_id:ROUND_ID,product_name:"หมอนทอง",unit:"โล",quantity:5,price_per_unit:40,transaction_type:"เบิก"};
+    const db=new FinalizerDocDouble(guidedFlowTables(snapshot,[withdrawal]));
+    const closed=await closeGuidedReturn(db);
+    expect(closed.status).toBe("closed");
+    if(closed.status!=="closed")return;
+    const result=await finalizePendingGeneration(db.asClient(),closed.session,async()=>({}));
+    expect(result.status).toBe("finalized");
+    const call=db.rpcCalls.find(c=>c.name==="try_finalize_pending_generation");
+    expect(((call?.args.p_items??[]) as Row[])[0]).toMatchObject({product_name:"ผลไม้สมมติใหม่",quantity:2,unit:"โล",price_per_unit:40});
+    expect(String(db.rows("produce_session_notifications")[0]?.notification_payload)).toContain("ไม่พบชื่อที่ตรงกัน");
+  });
+});
+
+
+describe("name-only AI suggestions in LINE finalization",()=>{
+  it("shows an injected provider proposal without changing the stored name or amount",async()=>{
+    const snapshot=guidedReturnSnapshot(["1.แอปเปิัล40บาท","2ลูก"].join("\n"));
+    const withdrawal={accountability_round_id:ROUND_ID,product_name:"แอปเปิ้ล",unit:"ลูก",quantity:5,price_per_unit:40,transaction_type:"เบิก"};
+    const db=new FinalizerDocDouble(guidedFlowTables(snapshot,[withdrawal]));
+    const closed=await closeGuidedReturn(db);
+    expect(closed.status).toBe("closed");
+    if(closed.status!=="closed")return;
+    let calls=0;
+    const result=await finalizePendingGeneration(db.asClient(),closed.session,async()=>({}),async(issues)=>{
+      calls++;
+      expect(issues.some(x=>x.kind==="product_not_withdrawn"&&x.productName==="แอปเปิัล")).toBe(true);
+      return {itemNumber:1,name:"แอปเปิ้ล"};
+    });
+    expect(result.status).toBe("finalized");
+    expect(calls).toBe(1);
+    const call=db.rpcCalls.find(c=>c.name==="try_finalize_pending_generation");
+    expect(((call?.args.p_items??[]) as Row[])[0]).toMatchObject({product_name:"แอปเปิัล",quantity:2,unit:"ลูก",price_per_unit:40});
+    expect(String(db.rows("produce_session_notifications")[0]?.notification_payload)).toContain("AI แนะนำข้อ 1: แอปเปิ้ล (ยังไม่ยืนยัน)");
+  });
+});
