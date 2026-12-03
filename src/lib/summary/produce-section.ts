@@ -33,7 +33,7 @@ const BUSINESS_FRUIT: ReadonlySet<string> = new Set([
   "ลูกพลุน",
   "ลูกพรุน",
   "ลูกไหนดำแดง",
-  "องุ่นมีเม็ด",
+  "องุ่นมีเม็ด", "องุ่นไรออส", "ส้บปะรด",
 ]);
 const BUSINESS_VEGETABLE: ReadonlySet<string> = new Set(["กันจอง"]);
 

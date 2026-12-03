@@ -78,3 +78,76 @@ test("stock coverage detects missing quantities and duplicate display keys witho
   expect(fruitCoverage(raw as never,report.produceFinancial,[],plan).duplicateStockKeys).toBe(1);
   expect(JSON.stringify(raw)).toBe(before);
 });
+test("document exposure preserves 17 omitted rows in a synthetic scenario", () => {
+  const template = scopeFixture().rows[0]!;
+  const line = (name: string, kind: string, amount: number, id: number) => ({
+    ...template, id: String(id), market_name: "ตลาดตัวอย่าง", transaction_date: "2026-08-22",
+    product_name: name, unit: "ลูก", transaction_type: kind, quantity: 1, price_per_unit: amount,
+  });
+  // Fabricated amounts exercise all-category exposure without using business data.
+  const excluded = [
+    line("องุ่นไรออส", "เบิก", 120.3, 1),
+    ...Array.from({length: 8}, (_, i) => line("สินค้ารอจัดหมวด", "เบิก", 1, 2+i)),
+    line("องุ่น", "คืน", 68.5, 10),
+    ...Array.from({length: 7}, (_, i) => line("สินค้ารอจัดหมวด", "คืน", 1, 11+i)),
+  ];
+  const omitted = fruitCoverage(excluded as never, undefined);
+  expect(omitted.all).toMatchObject({count:17, withdrawalSatang:12830, returnSatang:7550});
+  const coverage = fruitCoverage([...excluded, line("หมอนทอง", "เบิก", 458.25, 18),
+    line("หมอนทอง", "คืน", 240.40, 19)] as never, undefined);
+  expect(coverage.all).toMatchObject({withdrawalSatang:58655, returnSatang:31590, damageSatang:0});
+  expect(coverage.markets[0]).toMatchObject(coverage.all);
+  expect(coverage.sources[0]).toMatchObject({name:"องุ่นไรออส",category:"fruit"});
+  expect(coverage.unclassified.count).toBeGreaterThanOrEqual(15);
+});
+
+test("report pineapple alias requires same market, round, unit and price", async () => {
+  const { matchFruitReportAliases } = await import("./morning-brief-service");
+  const row = {...scopeFixture().rows[0], product_name:"ส้บปะรด", transaction_type:"เบิก"};
+  const returned = {...row, product_name:"สับปะรดถุง", transaction_type:"คืน"};
+  const matched = (other: typeof returned | Record<string,unknown>) =>
+    matchFruitReportAliases([row,other] as never)[0]!.product_name;
+  expect(matched(returned)).toBe("สับปะรดถุง");
+  for (const change of [{unit:"ลูก"}, {market_name:"อีกตลาด"}, {accountability_round_id:"อีกวัน"},
+    {price_per_unit:123}, {product_name:"สับปะรด"}, {product_name:"องุ่นไรออส"}])
+    expect(matched({...returned,...change})).toBe("ส้บปะรด");
+  expect(row.product_name).toBe("ส้บปะรด");
+});
+
+test("missing good returns and an explicitly zero good return stay distinguishable", async () => {
+  async function summarize(withZeroReturn: boolean) {
+    const {db, client} = scopeFixture();
+    const rows = db.rows("produce_transactions");
+    const index = rows.findIndex(row => row.id === "durian-คืน");
+    if (withZeroReturn) rows[index]!.quantity = 0;
+    else rows.splice(index, 1);
+    return loadMorningBriefReport(client, DATE, "fruit");
+  }
+  const missing = await summarize(false);
+  const zero = await summarize(true);
+  expect(missing.fruitCoverage!.hasFruitReturn).toBe(false);
+  expect(missing.verifiedFruitReturns).toEqual([]);
+  expect(zero.fruitCoverage!.hasFruitReturn).toBe(true);
+  expect(zero.verifiedFruitReturns).toContainEqual({name:"หมอนทอง",unit:"โล",quantity:0});
+});
+
+test("fruit verifies each documented price lot once and leaves issue-only prices open", async () => {
+  async function replay(highReturn: number | null, lowReturn: number) {
+    const {db,client} = scopeFixture();
+    const rows = db.rows("produce_transactions");
+    for (const kind of ["เบิก","คืน"]) {
+      const original = rows.find(r => r.id === "durian-" + kind)!;
+      original.quantity = kind === "เบิก" ? 20 : lowReturn;
+      original.price_per_unit = 16;
+      if (kind === "คืน" && highReturn === null) continue;
+      rows.push({...original,id:original.id + "-second",quantity:kind === "เบิก" ? 20 : highReturn,price_per_unit:20});
+      db.rows("produce_sessions").find(s => s.id === original.session_id)!.total_items = 2;
+    }
+    return (await loadMorningBriefReport(client,DATE,"fruit")).fruitFinancial!.salesValueSatang;
+  }
+  expect(await replay(12,10)).toBe(32000);
+  expect(await replay(null,10)).toBe(0);
+  expect(await replay(0,10)).toBe(56000);
+  // Total returns still fit the aggregate, but a return exceeds its own price lot.
+  expect(await replay(21,10)).toBe(0);
+});

@@ -245,6 +245,7 @@ export type MorningBriefReconciliation =
   | { status: "unavailable" };
 
 export interface MorningBriefFruitMarketSummary {
+  verifiedCount?: number;
   pendingReviewSalesSatang?: number;
   unavailableCount?: number;
   awaitingReturnCount?: number;
@@ -283,6 +284,7 @@ export interface MorningBriefReport {
   /** Recorded document totals for assigned scope only, not sales confirmation. */
   documentTotals?: ReturnType<typeof import("./fruit-coverage").documentTotals>;
   /** Read-only raw source coverage for fruit-market reports. */
+  fruitRemittance?: import("./fruit-remittance").FruitRemittance;
   fruitCoverage?: ReturnType<typeof import("./fruit-coverage").fruitCoverage>;
   /** Fruit/authorized combined context only; outside both assigned totals. */
   unassigned?: {
@@ -297,6 +299,7 @@ export interface MorningBriefReport {
   reportScope?: MorningBriefScope;
   /** Original calculator rows, including round identity and damage, without recomputing money. */
   salesDetails?: SalesIdentityRow[];
+  verifiedFruitReturns?: { name: string; unit: string; quantity: number }[];
   sourceTransactions?: { id: string | null; sessionId: string | null; accountabilityRoundId: string | null }[];
   readiness?: { status: "ready" | "not_ready"; reasons: string[] };
   businessDate: string;
