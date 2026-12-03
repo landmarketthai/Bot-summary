@@ -1,7 +1,10 @@
+import { filteredProductNameCandidates } from "@/lib/produce/semantic-name-advice";
+import { approvedSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { normalizeProductName } from "./remaining-fruit";
 import { exactLineTotalScaled, scaledToSatang } from "@/lib/produce/exact-line-total";
 import { baseTransactionType } from "./transactions";
 import { morningBriefProductIdentity, type MorningBriefReport } from "./morning-brief";
-import { produceSectionOf } from "./produce-section";
+import { codeTableCategory, produceSectionOf } from "./produce-section";
 import type { fetchSalesProduceRows } from "@/lib/sales/load";
 
 type SourceRow = Awaited<ReturnType<typeof fetchSalesProduceRows>>[number];
@@ -21,6 +24,10 @@ function display(t: Money) {
   return { count: t.count, unknown: t.unknown, withdrawalSatang: Number(scaledToSatang(t.withdrawal)),
     returnSatang: Number(scaledToSatang(t.returned)), damageSatang: Number(scaledToSatang(t.damaged)) };
 }
+export function documentProductSection(name: string, unit: string) {
+  return produceSectionOf(approvedSpellingForUnit(name, unit) ?? normalizeProductName(name));
+}
+
 /** Raw document money in assigned scope, independent of sales confirmation. */
 export function documentTotals(rows: readonly SourceRow[]) {
   const total=empty();
@@ -28,20 +35,45 @@ export function documentTotals(rows: readonly SourceRow[]) {
   return {...display(total),netSatang:total.unknown||!total.count?null:Number(scaledToSatang(total.withdrawal-total.returned-total.damaged))};
 }
 /** Read-only audit of original rows. Classification does not approve a product match. */
-export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBriefReport["produceFinancial"], unassignedRows: readonly SourceRow[] = [], planning?: MorningBriefReport["purchasePlanning"]) {
+export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBriefReport["produceFinancial"], unassignedRows: readonly SourceRow[] = [], planning?: MorningBriefReport["purchasePlanning"], roundMarkets?: ReadonlyMap<string, string>) {
   const all = empty(), fruit = empty(), outside = empty(), unassigned = empty();
   const details = new Map<string, Money>();
+  const unclassified = empty();
+  const sources = [];
+  const reviewSuggestions = new Map<string, string[]>();
+  let hasFruitReturn = false;
+  const markets = new Map<string, SourceRow[]>();
+  const marketFruit = new Map<string, Money>();
+  const fruitReturns = new Set<string>();
   const rawStock = new Map<string, number>();
   const stockKey = (name: string, unit: string) => JSON.stringify([name, unit === "โล" ? "กก." : unit]);
   let invalidStockRows = 0;
   for (const row of rows) {
     add(all, row);
+    const market = roundMarkets?.get(row.accountability_round_id ?? "") || row.market_name || "(ไม่ระบุตลาด)";
+    const documents = markets.get(market) ?? [];
+    documents.push(row);
+    markets.set(market, documents);
     const name = row.product_name?.trim() || "(ไม่ระบุชื่อ)";
     const unit = row.unit?.trim() || "(ไม่ระบุหน่วย)";
-    const section = produceSectionOf(morningBriefProductIdentity(name, unit).productName);
+    const section = documentProductSection(name, unit);
+    const unknownCategory = section === "other" && !codeTableCategory(name);
+    if (unknownCategory) {
+      add(unclassified, row);
+      if (!reviewSuggestions.has(name)) reviewSuggestions.set(name, filteredProductNameCandidates(name));
+    }
+    sources.push({ id: row.id, sessionId: row.session_id, roundId: row.accountability_round_id,
+      market, recordedMarket: row.market_name, name, unit, category: unknownCategory ? "unknown" : section,
+      kind: row.transaction_type, quantity: row.quantity, price: row.price_per_unit,
+      basisQuantity: row.basis_quantity, basisUnit: row.basis_unit, basisPrice: row.basis_price });
     if (section === "fruit") {
       add(fruit, row);
+      const group = marketFruit.get(market) ?? empty();
+      add(group, row);
+      marketFruit.set(market, group);
       if (baseTransactionType(row.transaction_type) === "คืน") {
+        hasFruitReturn = true;
+        fruitReturns.add(market);
         if (row.quantity == null || !Number.isFinite(Number(row.quantity)) || Number(row.quantity) < 0 || !row.unit?.trim() || !row.product_name?.trim()) invalidStockRows++;
         else {
           const key = stockKey(morningBriefProductIdentity(name, unit).productName, unit);
@@ -79,7 +111,15 @@ export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBrie
   }) : [];
   const a=display(all), f=display(fruit), o=display(outside);
   const reportW=financial?.fruit?.withdrawalValueSatang ?? 0, reportR=financial?.fruit?.goodReturnValueSatang ?? 0;
-  return { stockDifferences, duplicateStockKeys, invalidStockRows, all:a, fruit:f, outside:o, unassigned:display(unassigned), unassignedMarkets:[...unresolvedMarkets].map(([market,total])=>({market,...display(total)})), withdrawalDeltaSatang:f.withdrawalSatang-reportW, returnDeltaSatang:f.returnSatang-reportR,
+  return { sources, unclassified: display(unclassified), hasFruitReturn,
+    reviewSuggestions: [...reviewSuggestions].filter(([, candidates]) => candidates.length)
+      .map(([recordedName, candidates]) => ({ recordedName, candidates })),
+    markets: [...markets].map(([market, documents]) => ({
+      market, ...documentTotals(documents),
+      fruit: marketFruit.has(market) ? display(marketFruit.get(market)!) : null,
+      hasFruitReturn: fruitReturns.has(market),
+      hasReturn: documents.some(row => baseTransactionType(row.transaction_type) === "คืน"),
+    })), stockDifferences, duplicateStockKeys, invalidStockRows, all:a, fruit:f, outside:o, unassigned:display(unassigned), unassignedMarkets:[...unresolvedMarkets].map(([market,total])=>({market,...display(total)})), withdrawalDeltaSatang:f.withdrawalSatang-reportW, returnDeltaSatang:f.returnSatang-reportR,
     details:[...details].map(([key,value])=>{const [market,name,unit,section]=JSON.parse(key) as [string,string,string,"vegetable"|"other"];return {market,name,unit,section,...display(value)};})
       .sort((a,b)=>a.name.localeCompare(b.name,"th")||a.unit.localeCompare(b.unit,"th")) };
 }

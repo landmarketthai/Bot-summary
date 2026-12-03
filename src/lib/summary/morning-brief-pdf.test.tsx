@@ -116,8 +116,9 @@ describe("Morning Brief A4 PDF", () => {
     expect(JSON.stringify(reference)).not.toContain("private-source");
     expect(JSON.stringify(scoped)).toBe(before);
   });
-  test("keeps fruit cover separate and exposes unassigned review in appendix and reference", async () => {
+  test("legacy reference keeps fruit cover separate and exposes unassigned review in appendix and reference", async () => {
     const scoped = await loadMorningBriefReport(scopeFixture({ alias: "พาซิโอ้" }).client, DATE, "fruit");
+    delete scoped.fruitRemittance; // Historical references predate the large-print comparison.
     const snapshot = JSON.stringify(scoped);
     const doc = MorningBriefA4Doc({ report: scoped, generatedAt: new Date("2026-11-17T07:00:00Z") });
     const text = collectText(doc);
@@ -140,7 +141,7 @@ describe("Morning Brief A4 PDF", () => {
   test("stock-only evidence does not create an empty market page", async () => {
     const scoped = await loadMorningBriefReport(scopeFixture().client, DATE, "fruit");
     scoped.sales = { ...scoped.sales, confirmedSalesSatang: 0, totalSalesSatang: 0, markets: [] };
-    scoped.fruitCoverage = undefined; scoped.documentTotals = undefined; // The fixture replaces source-derived totals.
+    scoped.fruitRemittance = undefined; scoped.fruitCoverage = undefined; scoped.documentTotals = undefined; // The fixture replaces source-derived totals.
     scoped.produceFinancial = {};
     scoped.fruitFinancial = undefined;
     scoped.produceReadiness = { transactionCount: 1, markets: [] };
@@ -200,6 +201,7 @@ describe("Morning Brief A4 PDF", () => {
     for (const scope of ["fruit", "vegetable"] as const) {
       for (const options of [{ damage: true }, { pending: true }, { invalidQuantity: true }]) {
         const scoped = await loadMorningBriefReport(scopeFixture(options).client, DATE, scope);
+        delete scoped.fruitRemittance; // Exercise historical reference rendering.
         scoped.sales.markets!.forEach(market => { market.awaitingReturnCount = 1; });
         const before = JSON.stringify(scoped);
         const text = collectText(MorningBriefA4Doc({ report: scoped, generatedAt: new Date("2026-10-20T13:00:00+07:00") }));
@@ -226,6 +228,7 @@ describe("Morning Brief A4 PDF", () => {
         expect(JSON.stringify(scoped)).toBe(before);
       }
       const empty = await loadMorningBriefReport(scopeFixture().client, DATE, scope);
+      delete empty.fruitRemittance;
       empty.produceReadiness!.transactionCount = 0;
       const text = collectText(MorningBriefA4Doc({ report: empty, generatedAt: new Date("2026-10-20T13:00:00+07:00") }));
       expect(text).toContain("ยังไม่มีข้อมูลสำหรับสรุปยอดขาย");
@@ -277,6 +280,7 @@ describe("Morning Brief A4 PDF", () => {
   for (const scope of ["fruit", "vegetable"] as const) {
     test(`renders synthetic ${scope} as landscape A4 with financial values unchanged`, async () => {
       const fixture = await loadMorningBriefReport(scopeFixture({ damage: true }).client, DATE, scope);
+      delete fixture.fruitRemittance; // Archived landscape layout.
       const snapshot = JSON.stringify(fixture);
       const doc = MorningBriefA4Doc({ report: fixture, generatedAt: new Date("2026-10-20T12:15:00+07:00") });
       const text = collectText(doc).replace(/\s+/g, " ");
@@ -1105,4 +1109,51 @@ describe("Morning Brief A4 PDF", () => {
     expect(warnings.filter((warning) => warning.includes("can't wrap"))).toEqual([]);
     for (const item of items) expect(collectText(doc).replace(/\s+/g, "")).toContain(item.productName.replace(/\s+/g, ""));
   });
+});
+
+test("synthetic scoped PDF keeps document exposure and shows partial verified fruit by market", async () => {
+  const day = "2026-08-22";
+  const { db, client } = scopeFixture();
+  for (const round of db.rows("accountability_rounds")) round.business_date = day;
+  const transactions = db.rows("produce_transactions");
+  const seeds = [...transactions];
+  transactions.splice(0);
+  function add(scope: string, kind: string, name: string, quantity: number) {
+    const seed = seeds.find(row => row.accountability_round_id === scope && row.transaction_type === kind)!;
+    transactions.push({ ...seed, id: String(transactions.length), transaction_date: day,
+      product_name: name, unit: "โล", quantity, price_per_unit: 1 });
+  }
+  for (const session of db.rows("produce_sessions")) session.session_date = day;
+  add("durian", "เบิก", "ส้บปะรด", 8400);
+  add("durian", "คืน", "สับปะรดถุง", 2650.50);
+  add("fruit", "เบิก", "ผักบุ้ง", 5400.35);
+  add("fruit", "คืน", "ผักบุ้ง", 2444.25);
+  add("durian", "เบิก", "องุ่นไรออส", 5002);
+  for (let i = 0; i < 8; i++) add("durian", "เบิก", "สินค้าใหม่", 1);
+  add("durian", "คืน", "องุ่น", 1800.50);
+  for (let i = 0; i < 7; i++) add("durian", "คืน", "สินค้าใหม่รับคืน", 1);
+  for (const session of db.rows("produce_sessions"))
+    session.total_items = transactions.filter(row => row.session_id === session.id).length;
+  const result = await loadMorningBriefReport(client, day, "fruit");
+  expect(result.fruitCoverage!.all).toMatchObject({count:21, withdrawalSatang:1881035,returnSatang:690225,damageSatang:0});
+  expect(result.fruitFinancial?.salesValueSatang).toBe(574950);
+  expect(result.verifiedFruitReturns).toEqual([{name:"สับปะรดถุง",unit:"โล",quantity:2650.5}]);
+  expect(result.fruitFinancial?.markets.reduce((sum, market) => sum + market.salesValueSatang, 0)).toBe(574950);
+  const pdf = MorningBriefA4Doc({report: result, generatedAt: new Date("2026-08-23T03:00:00Z")});
+  const text = collectText(pdf).replace(/\s+/g," ");
+  expect(text).not.toContain("5,749.50");
+  expect(text).toContain("11,908.10");
+  expect(text).toContain("18,810.35");
+  expect(text).toContain("6,902.25");
+  expect(text).toContain("รอจัดหมวด");
+  expect(text).not.toContain("3,099.00");
+  const files = new Map<string, Uint8Array>();
+  const storage = { storage: { from: () => ({
+    upload: async (path: string, data: Uint8Array) => { files.set(path,data); return {error:null}; },
+    createSignedUrl: async () => ({data:{signedUrl:"fixture-only"}}),
+  }) } };
+  const artifact = await createMorningBriefPdfArtifact(storage as never, result, new Date("2026-08-23T03:00:00Z"));
+  const bytes = files.get(artifact.path)!;
+  expect(new TextDecoder().decode(bytes.slice(0,4))).toBe("%PDF");
+  if (process.env.FRUIT_FIXTURE_PDF) await Bun.write(process.env.FRUIT_FIXTURE_PDF,bytes);
 });

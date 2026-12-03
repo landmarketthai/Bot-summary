@@ -10,6 +10,7 @@ export function passedWithoutSkips(output) {
 
 const suites = {
   summary: [
+    "src/lib/summary/fruit-remittance.test.ts", "src/lib/summary/fruit-coverage.test.ts",
     "src/lib/summary/morning-brief-v3.test.ts", "src/lib/summary/morning-brief-scope.test.ts",
     "src/lib/summary/morning-brief-service.test.ts", "src/lib/summary/morning-brief-pdf.test.tsx",
     "src/lib/summary/morning-brief.test.ts", "src/lib/summary/morning-brief-message.test.ts",

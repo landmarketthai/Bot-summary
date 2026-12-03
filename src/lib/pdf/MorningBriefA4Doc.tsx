@@ -1,4 +1,5 @@
 import React from "react";
+import { FruitRemittanceDoc } from "./FruitRemittanceDoc";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { formatThaiDate } from "@/lib/date";
 import { morningBriefProductIdentity, morningBriefUnassignedLines, fruitCoverageLines, fruitCoverageNeedsReview, documentNetLine, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
@@ -282,6 +283,22 @@ function stockMatrixItems(report: MorningBriefReport, fruitDaily = false): Stock
     });
   }
 
+  if (fruitDaily && report.fruitCoverage && report.verifiedFruitReturns) {
+    const returned = new Map<string, number>();
+    for (const item of report.verifiedFruitReturns) {
+      const key = stockMatrixKey(item.name, item.unit);
+      if (!byKey.has(key)) byKey.set(key, { productName: item.name, unit: item.unit, category: "ผลไม้",
+        marketStockQuantity: null, houseStockQuantity: null, totalRemainingQuantity: null });
+      returned.set(key, (returned.get(key) ?? 0) + Math.round(item.quantity * 1000));
+    }
+    for (const [key, item] of byKey) {
+      const milli = returned.get(key);
+      item.marketStockQuantity = milli == null ? null : milli / 1000;
+      item.totalRemainingQuantity = milli == null || item.houseStockQuantity == null ? null
+        : (milli + Math.round(item.houseStockQuantity * 1000)) / 1000;
+    }
+  }
+
   if (report.houseStock.status === "available") {
     // House groups are split by unit price, so one product can arrive as
     // several groups. Sum them (in milli-units) before filling the matrix.
@@ -524,6 +541,7 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
     const previous = marketFinancial.get(market.marketLabel);
     marketFinancial.set(market.marketLabel, previous ? {
       marketLabel: market.marketLabel,
+      verifiedCount: market.verifiedCount == null || previous.verifiedCount == null ? undefined : previous.verifiedCount + market.verifiedCount,
       withdrawalValueSatang: previous.withdrawalValueSatang + market.withdrawalValueSatang,
       salesValueSatang: previous.salesValueSatang + market.salesValueSatang,
       goodReturnValueSatang: previous.goodReturnValueSatang + market.goodReturnValueSatang,
@@ -532,9 +550,11 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
   }
   const readiness = new Map(report.produceReadiness?.markets.map((market) => [market.marketLabel, market]));
   const salesMarkets = new Map(report.sales.markets?.map((market) => [market.marketLabel, market]));
+  const documents = new Map(report.fruitCoverage?.markets?.filter(m => m.fruit?.count).map(m => [m.market, m]));
+  const fruit = report.fruitCoverage?.fruit;
   const hasSectionBreakdown = financial != null || report.produceFinancial != null;
   const marketLabels = hasProduce
-    ? hasSectionBreakdown ? [...marketFinancial.keys()] : [...new Set([...salesMarkets.keys(), ...readiness.keys()])]
+    ? hasSectionBreakdown ? [...new Set([...marketFinancial.keys(), ...documents.keys()])] : [...new Set([...salesMarkets.keys(), ...readiness.keys()])]
     : [];
   const money = (value: number | null | undefined) => value == null ? "-" : bahtFromSatang(value);
   const moneyWithUnit = (value: number | null | undefined) => value == null ? "-" : `${money(value)} บาท`;
@@ -547,12 +567,24 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
   const allReturnsComplete = marketLabels.length > 0 && marketLabels.every((label) =>
     hasReturn(label) && (salesMarkets.get(label)?.awaitingReturnCount ?? 0) === 0
     && (salesMarkets.get(label)?.incompleteReturnIssueCount ?? 0) === 0);
-  const sales = hasProduce && (dailySales !== 0 || hasAnyReturn) ? dailySales : null;
+  const hasVerified = [...marketFinancial.values()].some(market => market.verifiedCount == null
+    ? market.salesValueSatang !== 0 || hasReturn(market.marketLabel) : market.verifiedCount > 0);
+  const sales = hasProduce && (hasVerified || dailySales !== 0 || (!financial && hasAnyReturn)) ? dailySales : null;
+  const verifiedByMarket = new Map(marketLabels.map(label => {
+    const market = marketFinancial.get(label);
+    const summary = salesMarkets.get(label);
+    const complete = hasReturn(label) && !market?.awaitingReturnCount && !summary?.awaitingReturnCount
+      && !summary?.incompleteReturnIssueCount;
+    const verified = market?.verifiedCount == null ? complete : market.verifiedCount > 0;
+    const value = market?.salesValueSatang ?? (report.produceFinancial == null ? summary?.confirmedSalesSatang : null);
+    return [label, verified ? value : null] as const;
+  }));
+  const marketSubtotal = [...verifiedByMarket.values()].reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const cards = [
     { label: "ยอดขายตามรายงาน", value: sales, color: "#FFF0BF" },
-    { label: "ยอดเบิกไปขาย", value: hasProduce ? financial?.withdrawalValueSatang : null, color: "#E0EEFB" },
-    { label: "ยอดชั่งคืนดี", value: hasProduce && (hasAnyReturn || financial?.goodReturnValueSatang)
-      ? financial?.goodReturnValueSatang : null, color: "#DDF1DE" },
+    { label: fruit && hasProduce ? "เบิกผลไม้ตามเอกสาร" : "ยอดเบิกไปขาย", value: hasProduce ? fruit?.withdrawalSatang ?? financial?.withdrawalValueSatang : null, color: "#E0EEFB" },
+    { label: fruit && hasProduce ? "คืนดีผลไม้ตามเอกสาร" : "ยอดชั่งคืนดี", value: hasProduce && (report.fruitCoverage?.hasFruitReturn ?? (hasAnyReturn || financial?.goodReturnValueSatang))
+      ? fruit?.returnSatang ?? financial?.goodReturnValueSatang : null, color: "#DDF1DE" },
     { label: "สต็อกบ้านเจ๊", value: financial?.houseStockValueSatang, color: "#FFE8C8" },
   ];
   const groups = new Map<string, StockMatrixItem[]>();
@@ -593,6 +625,9 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
           </View>)}
         </View>
       </View>
+      {report.fruitCoverage?.fruit.count ? <Text style={F.note}>ผลไม้ตามเอกสาร (ยังไม่ยืนยันยอดขาย) • เบิก {money(report.fruitCoverage.fruit.withdrawalSatang)} บาท • คืนดี {report.fruitCoverage.hasFruitReturn === false ? "ยังไม่มีใบคืน" : moneyWithUnit(report.fruitCoverage.fruit.returnSatang)} • คืนเสีย {money(report.fruitCoverage.fruit.damageSatang)} บาท</Text> : null}
+      {financial && !allReturnsComplete && sales != null ? <Text style={F.note}>ยอดยืนยันรวมเฉพาะรายการที่ตรวจได้ บางตลาดยังมีรายการรอผล</Text> : null}
+      {sales != null && marketSubtotal !== sales ? <Text style={F.note}>ยอดยืนยันที่แจกแจงรายตลาดได้ {moneyWithUnit(marketSubtotal)} • ยอดหน้าแรก {moneyWithUnit(sales)} • ยังแจกแจงไม่ครบ</Text> : null}
       {documentNetLine(report) ? <Text style={[F.note,{marginTop:4}]}>{documentNetLine(report)}</Text> : null}
       {fruitCoverageNeedsReview(report)
         ? <Text style={[F.note,{marginTop:4}]}>มีข้อมูลนอกยอดผลไม้หรือส่วนต่างที่ต้องตรวจ กรุณาดูหน้าตรวจข้อมูลท้ายรายงาน</Text> : null}
@@ -603,23 +638,20 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
         </View>
         {marketLabels.map((label) => {
           const market = marketFinancial.get(label);
+          const document = documents.get(label);
           const evidence = readiness.get(label);
-          const marketSales = salesMarkets.get(label);
-          const missingReturn = (market?.awaitingReturnCount ?? 0) > 0
-            || (marketSales?.awaitingReturnCount ?? 0) > 0 || (marketSales?.incompleteReturnIssueCount ?? 0) > 0;
           return <FruitTableRow key={label} columns={FRUIT_MARKET_COLUMNS} values={[
             label,
-            money(evidence?.hasWithdrawal === false ? null : market?.withdrawalValueSatang),
-            money(hasReturn(label) && !missingReturn ? market?.salesValueSatang
-              ?? (report.produceFinancial == null ? marketSales?.confirmedSalesSatang : null) : null),
-            money(hasReturn(label) ? market?.goodReturnValueSatang : null),
+            money(evidence?.hasWithdrawal === false ? null : document?.fruit?.withdrawalSatang ?? market?.withdrawalValueSatang),
+            money(verifiedByMarket.get(label)),
+            money((document?.hasFruitReturn ?? hasReturn(label)) ? document?.fruit?.returnSatang ?? market?.goodReturnValueSatang : null),
           ]} />;
         })}
         <FruitTableRow columns={FRUIT_MARKET_COLUMNS} total values={[
           "รวมทุกตลาด",
-          money(financial?.withdrawalValueSatang),
-          money(allReturnsComplete ? sales : null),
-          money(allReturnsComplete ? financial?.goodReturnValueSatang : null),
+          money(fruit?.withdrawalSatang ?? financial?.withdrawalValueSatang),
+          money(sales),
+          money(report.fruitCoverage?.hasFruitReturn ? fruit?.returnSatang : allReturnsComplete ? financial?.goodReturnValueSatang : null),
         ]} />
       </> : null}
       <DataFooter generatedText={generatedText} compact />
@@ -627,7 +659,7 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
     {stockGroups.length > 0 ? <Page size="A4" orientation="landscape" style={[S.page, F.page, { paddingTop: 109 }]}>
       <View fixed style={F.coverHeading}>
         <Text style={F.title}>รายการผลไม้คงเหลือ - {date}</Text>
-        <Text style={[F.note, { marginBottom: 6 }]}>ในตลาดคือของดีที่ชั่งคืน • รวมเมื่อมีทั้งยอดบ้านเจ๊และยอดในตลาด • - หมายถึงไม่มีข้อมูล</Text>
+        <Text style={[F.note, { marginBottom: 6 }]}>ในตลาดแสดงเฉพาะยอดชั่งคืนที่ยืนยันได้ • รวมเมื่อมีทั้งยอดบ้านเจ๊และยอดในตลาด • - หมายถึงไม่มีข้อมูล</Text>
         <FruitTableRow columns={FRUIT_STOCK_COLUMNS} stock />
       </View>
       {stockGroups.map(([unit, items], groupIndex) => {
@@ -653,9 +685,11 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
       })}
       <DataFooter generatedText={generatedText} compact />
     </Page> : null}
-    {fruitCoverageNeedsReview(report) ? <Page size="A4" orientation="landscape" style={[S.page, F.page]} wrap>
+    {fruitCoverageNeedsReview(report) || report.fruitCoverage?.markets?.length ? <Page size="A4" orientation="landscape" style={[S.page, F.page]} wrap>
       <Text style={F.title}>ตรวจข้อมูลนอกยอดผลไม้ - {date}</Text>
       {fruitCoverageLines(report).map((line,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{line}</Text>)}
+      {report.fruitCoverage?.unclassified?.count ? <Text style={F.note}>รอจัดหมวด {report.fruitCoverage.unclassified.count} รายการ • เบิก {money(report.fruitCoverage.unclassified.withdrawalSatang)} • คืนดี {money(report.fruitCoverage.unclassified.returnSatang)} • คืนเสีย {money(report.fruitCoverage.unclassified.damageSatang)} บาท</Text> : null}
+      {(report.fruitCoverage?.markets ?? []).map(market => <Text key={market.market} style={F.note}>{market.market} • ตามเอกสารทุกหมวด (ยังไม่ยืนยันยอดขาย) • เบิก {money(market.withdrawalSatang)} • คืนดี {market.hasReturn ? money(market.returnSatang) : "ยังไม่มีใบคืน"} • คืนเสียที่บันทึก {money(market.damageSatang)} บาท</Text>)}
       {(report.fruitCoverage?.stockDifferences ?? []).map((item,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{item.name} ({item.unit}) ต้นทาง {qty(item.rawQuantity)} / รายงาน {stockQuantity(item.reportQuantity)}</Text>)}
       {(report.fruitCoverage?.details ?? []).map((item,index)=><View key={index} wrap={false} style={{marginTop:8}}>
         <Text style={F.note}>{item.market} - {item.name} ({item.unit}) - {PRODUCE_SECTION_LABEL[item.section]} - {item.count} รายการ</Text>
@@ -677,6 +711,7 @@ export function MorningBriefA4Doc({ report, generatedAt, previewLabel }: { repor
     timeStyle: "short",
     timeZone: "Asia/Bangkok",
   }).format(generatedAt);
+  if (report.reportScope === "fruit" && report.fruitRemittance) return <FruitRemittanceDoc data={report.fruitRemittance} date={report.businessDate} unknown={report.fruitCoverage?.unclassified} />;
   if (report.reportScope === "fruit") return <FruitDailyDoc report={report} generatedText={generatedText} previewLabel={previewLabel} />;
   const financialBySection = report.produceFinancial ?? (report.fruitFinancial ? { fruit: report.fruitFinancial } : {});
   const financialSections = PRODUCE_SECTIONS.flatMap((section) => {
