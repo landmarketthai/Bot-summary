@@ -5,12 +5,14 @@
  * (`dictionary.ts`, generated from `dictionary.csv`). This is a lookup, not an
  * allowlist — unknown products stay visible as ไม่จัดหมวด.
  *
- * Exact NFC match on the canonical dictionary name only. No substring, no
+ * Exact NFC dictionary lookup, optionally resolving a reviewed, unit-bound
+ * name first. No substring, no
  * "starts with", no durian-marker guessing, no fuzzy category from words.
  * Reviewed aliases (PRODUCT_ALIASES) may rewrite identity BEFORE this lookup;
  * this module does not invent aliases and does not mutate the displayed name.
  */
 
+import { reviewedMatchingSpellingForUnit } from "../approved-product-spellings";
 import { PRODUCT_CODE_ENTRIES, type ProductCodeEntry } from "./dictionary";
 
 export const UNCATEGORIZED_CATEGORY_ID = "uncategorized" as const;
@@ -92,8 +94,8 @@ export function dictionaryEntryFor(productName: string): ProductCodeEntry | null
  * Resolve a (already identity-normalized) product name to a report category.
  * Unknown / blank names return ไม่จัดหมวด. Never guesses.
  */
-export function dictionaryCategoryFor(productName: string): ReportCategoryId {
-  const entry = dictionaryEntryFor(productName);
+export function dictionaryCategoryFor(productName: string, unit?: string | null): ReportCategoryId {
+  const entry = dictionaryEntryFor(reviewedMatchingSpellingForUnit(productName, unit) ?? productName);
   if (!entry) return UNCATEGORIZED_CATEGORY_ID;
   return isDictionaryCategoryId(entry.categoryCode) ? entry.categoryCode : UNCATEGORIZED_CATEGORY_ID;
 }

@@ -22,3 +22,14 @@ export function isReviewedFieldSpelling(name:string,unit:string|null|undefined):
   const normalized=normalizeUnitAlias(unit??"");
   return APPROVED_PRODUCT_SPELLINGS.some(x=>x.unit===normalized&&x.canonicalName===mechanical(name));
 }
+
+// Matching and classification only. Preserve the recorded spelling and the
+// existing persistence/fingerprint contract.
+export function reviewedMatchingSpellingForUnit(name: string, unit: string | null | undefined): string | null {
+  return mechanical(name) === "องุ่นไรออส" && normalizeUnitAlias(unit ?? "") === "โล"
+    ? "องุ่นไร้ออส" : null;
+}
+
+export function matchingSpellingForUnit(name: string, unit: string | null | undefined): string | null {
+  return reviewedMatchingSpellingForUnit(name, unit) ?? approvedSpellingForUnit(name, unit);
+}

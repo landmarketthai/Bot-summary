@@ -343,6 +343,7 @@ export function buildWeighSessionSummary(session: WeighSession): string {
 
     const breakdown = produceCategoryTotals(items.map((it) => ({
       product_name: it.product_name,
+      unit: it.unit,
       transaction_type: it.transaction_type,
       total_amount: weighItemTotal(it),
     })));
@@ -354,10 +355,10 @@ export function buildWeighSessionSummary(session: WeighSession): string {
     for (const entry of breakdown[bucket].categories) {
       body.push(entry.heading);
       for (const item of items) {
-        // Same pure, single-argument call the totals used — see the coupling
+        // Same category inputs the totals used — see the coupling
         // note on produceCategoryTotals. Diverging here once made an item
         // count toward a subtotal while printing under no category at all.
-        if (resolveProduceCategory(item.product_name) !== entry.id) continue;
+        if (resolveProduceCategory(item.product_name, undefined, item.unit) !== entry.id) continue;
         body.push(itemLine(item));
       }
       body.push(`รวม${entry.label} ${fmt(entry.totalSatang / 100)} บาท`);

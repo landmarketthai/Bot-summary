@@ -151,3 +151,27 @@ test("fruit verifies each documented price lot once and leaves issue-only prices
   // Total returns still fit the aggregate, but a return exceeds its own price lot.
   expect(await replay(21,10)).toBe(0);
 });
+
+test("historical Rios spelling reaches the fruit report under the existing product identity", async () => {
+  const { db, client } = scopeFixture();
+  const docs = db.rows("produce_transactions");
+  Object.assign(docs.find(row => row.id === "fruit-เบิก")!,
+    { product_name: "องุ่นไรออส", unit: "โล", quantity: 5, price_per_unit: 33 });
+  Object.assign(docs.find(row => row.id === "fruit-คืน")!,
+    { product_name: "องุ่นไร้ออส", unit: "โล", quantity: 2, price_per_unit: 33 });
+  const report = await loadMorningBriefReport(client, DATE, "fruit");
+  expect(report.fruitCoverage?.sources).toContainEqual(expect.objectContaining({
+    name: "องุ่นไรออส", category: "fruit", quantity: 5, price: 33,
+  }));
+  expect(report.verifiedFruitReturns).toContainEqual({ name: "องุ่นไร้ออส", unit: "โล", quantity: 2 });
+  expect(report.salesDetails).toContainEqual(expect.objectContaining({
+    productName: "องุ่นไร้ออส", expectedSalesSatang: 9900,
+  }));
+
+  for (const product_name of ["องุ่นไร้แดง", "องุ่น"]) {
+    Object.assign(docs.find(row => row.id === "fruit-คืน")!, { product_name });
+    const distinct = await loadMorningBriefReport(client, DATE, "fruit");
+    expect(distinct.documentTotals).toEqual(report.documentTotals);
+    expect(distinct.verifiedFruitReturns?.some(row => row.name.startsWith("องุ่น"))).toBe(false);
+  }
+});

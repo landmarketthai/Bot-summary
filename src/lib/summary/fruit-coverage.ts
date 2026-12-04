@@ -1,5 +1,5 @@
 import { filteredProductNameCandidates } from "@/lib/produce/semantic-name-advice";
-import { approvedSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { matchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { normalizeProductName } from "./remaining-fruit";
 import { exactLineTotalScaled, scaledToSatang } from "@/lib/produce/exact-line-total";
 import { baseTransactionType } from "./transactions";
@@ -25,7 +25,7 @@ function display(t: Money) {
     returnSatang: Number(scaledToSatang(t.returned)), damageSatang: Number(scaledToSatang(t.damaged)) };
 }
 export function documentProductSection(name: string, unit: string) {
-  return produceSectionOf(approvedSpellingForUnit(name, unit) ?? normalizeProductName(name));
+  return produceSectionOf(matchingSpellingForUnit(name, unit) ?? normalizeProductName(name));
 }
 
 /** Raw document money in assigned scope, independent of sales confirmation. */
