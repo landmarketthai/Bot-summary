@@ -1,5 +1,5 @@
 import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
-import { approvedSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { matchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { cleanMarketName } from "@/lib/market";
 import { isQaMarketLabel } from "@/lib/sales/qa-scopes";
 import { transactionBucket, type TransactionBucket } from "@/lib/summary/transactions";
@@ -499,7 +499,7 @@ function buildSessionInfo(
     const qty = row.quantity ?? 0;
     if (!Number.isFinite(qty)) return;
 
-    const fruitName = approvedSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name, aliases, knownNames);
+    const fruitName = matchingSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name, aliases, knownNames);
     const unit = normalizeRemainingUnit(row.unit);
     const key = `${fruitName}||${unit}||${qty}`;
 
@@ -663,7 +663,7 @@ export function buildRemainingFruitReport(
 
     const market = resolvedMarket ?? UNIDENTIFIED_MARKET_SECTION;
 
-    const fruitName = approvedSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name, aliases, pass1Names);
+    const fruitName = matchingSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name, aliases, pass1Names);
     const unit = normalizeRemainingUnit(row.unit);
     const key = `${fruitName}||${unit}`;
     const qty = row.quantity ?? 0;

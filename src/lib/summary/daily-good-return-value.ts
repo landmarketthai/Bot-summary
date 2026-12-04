@@ -65,7 +65,7 @@ export function goodReturnCategoryTotals(products: readonly GoodReturnValueProdu
     REPORT_CATEGORY_ORDER.map((id) => [id, { id, confirmedSatang: 0, itemCount: 0, unresolvedItemCount: 0, unresolvedProductNames: [] }]),
   );
   for (const row of products) {
-    const bucket = buckets.get(dictionaryCategoryFor(row.productName))!;
+    const bucket = buckets.get(dictionaryCategoryFor(row.productName, row.unit))!;
     bucket.confirmedSatang += row.valueSatang;
     bucket.itemCount += 1;
     if (categoryRowNeedsReview(row)) {
@@ -122,10 +122,10 @@ function cellBlockers(cell: Cell): Blocker[] {
 }
 
 const productOrder = (a: GoodReturnValueProduct, b: GoodReturnValueProduct) =>
-  reportCategoryIndex(dictionaryCategoryFor(a.productName)) - reportCategoryIndex(dictionaryCategoryFor(b.productName)) ||
+  reportCategoryIndex(dictionaryCategoryFor(a.productName, a.unit)) - reportCategoryIndex(dictionaryCategoryFor(b.productName, b.unit)) ||
   b.quantity - a.quantity || a.productName.localeCompare(b.productName, "th") || a.unit.localeCompare(b.unit, "th");
 const anomalyOrder = (a: MarketAnomaly, b: MarketAnomaly) =>
-  reportCategoryIndex(dictionaryCategoryFor(a.productName)) - reportCategoryIndex(dictionaryCategoryFor(b.productName)) ||
+  reportCategoryIndex(dictionaryCategoryFor(a.productName, a.unit)) - reportCategoryIndex(dictionaryCategoryFor(b.productName, b.unit)) ||
   a.productName.localeCompare(b.productName, "th") || a.unit.localeCompare(b.unit, "th") || a.marketName.localeCompare(b.marketName, "th");
 
 /**
@@ -261,7 +261,7 @@ function categorySummaryBlock(report: GoodReturnValueReport, includeDiagnostics 
   for (const row of totals) {
     lines.push(formatCategoryTotal(row, includeDiagnostics));
     if (row.id === UNCATEGORIZED_CATEGORY_ID) {
-      const names = report.products.filter((product) => dictionaryCategoryFor(product.productName) === UNCATEGORIZED_CATEGORY_ID).map((product) => product.productName);
+      const names = report.products.filter((product) => dictionaryCategoryFor(product.productName, product.unit) === UNCATEGORIZED_CATEGORY_ID).map((product) => product.productName);
       lines.push(...cappedNameList(names, "   "));
     }
   }
@@ -386,7 +386,7 @@ export function buildDailyGoodReturnValueMessages(
   // depends on the final part count, which packing itself determines).
   const initialProductParts: Entry[][] = []; let currentProduct: Entry[] = [];
   for (const [index, row] of report.products.entries()) {
-    const entry: Entry = { category: dictionaryCategoryFor(row.productName), block: productBlock(row, index + 1, includeDiagnostics), shortened: false };
+    const entry: Entry = { category: dictionaryCategoryFor(row.productName, row.unit), block: productBlock(row, index + 1, includeDiagnostics), shortened: false };
     if (currentProduct.length && countCodePoints(lines([...currentProduct, entry])) > GOOD_RETURN_READABLE_MAX_CODE_POINTS) { initialProductParts.push(currentProduct); currentProduct = []; }
     currentProduct.push(entry);
   }
