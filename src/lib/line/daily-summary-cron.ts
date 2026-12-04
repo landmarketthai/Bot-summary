@@ -21,6 +21,7 @@ export interface DailySummaryTransactionRow {
   transaction_type: string;
   total_amount: number | null;
   product_name: string;
+  unit?: string | null;
 }
 
 export interface DailySummarySourceRow {
@@ -181,6 +182,7 @@ export function dailySummaryCategoryLedgers(
     const rows = byIdentity.get(key) ?? [];
     rows.push({
       product_name: tx.product_name,
+      unit: tx.unit,
       transaction_type: tx.transaction_type,
       total_amount: tx.total_amount,
     });
