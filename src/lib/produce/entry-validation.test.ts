@@ -744,3 +744,34 @@ describe("product spelling variants are preserved, never auto-merged", () => {
     });
   }
 });
+
+describe("reviewed exact matching spellings", () => {
+  it("recognizes a return through parsed text while retaining its entered name", () => {
+    const parsed = parseWeighSession(
+      ["18:53 ดำ-ราชพฤกษ์ ชั่งคืน", "18:53 ดำ 1.กล่วยน้ำหว่า23บาท", "", "2หวี"].join("\n"),
+      "2026-08-09",
+    );
+    expect(parsed.items[0]?.product_name).toBe("กล่วยน้ำหว่า");
+    const result = bound(parsed, master([{ product_name: "กล้วยน้ำว้า", unit: "หวี", quantity: 4, price_per_unit: 23 }]));
+    expect(result.reconciliation).toEqual([]);
+    expect(parsed.items[0]?.product_name).toBe("กล่วยน้ำหว่า");
+  });
+
+  it("keeps pineapple packaging specific and does not match plain apples to green apples", () => {
+    const result = bound(session([
+      item({ product_name: "สับปะรดถุง", unit: "ถุง", transaction_type: "คืน" }),
+      item({ product_name: "แอปเปิ้ล", unit: "ลูก", transaction_type: "คืน" }),
+    ]), master([
+      { product_name: "สับปะรด", unit: "ถุง", quantity: 3 },
+      { product_name: "เเอปเปิ้ลเขียว", unit: "ลูก", quantity: 3 },
+    ]));
+    expect(result.reconciliation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "product_not_withdrawn", productName: "สับปะรดถุง" }),
+      expect.objectContaining({ kind: "product_not_withdrawn", productName: "แอปเปิ้ล" }),
+    ]));
+    const exact = bound(session([
+      item({ product_name: "สับปะรดถุง", unit: "ถุง", transaction_type: "คืน" }),
+    ]), master([{ product_name: "สับปะรดถุง", unit: "ถุง", quantity: 3 }]));
+    expect(exact.reconciliation).toEqual([]);
+  });
+});

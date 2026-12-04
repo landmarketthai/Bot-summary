@@ -77,6 +77,7 @@ const FRUIT: readonly string[] = [
   // Production review 2026-10-16: classification only; identity stays separate.
   "แก้วขมิ้น",
   "มะม่วงจิ๋ว",
+  "องุ่นไรออส",
   "ฝรั่งแดงตำหนิ",
   "มังกรแดง",
   // Observed typos are classified as fruit, but intentionally NOT alias-normalized:
@@ -88,6 +89,7 @@ const FRUIT: readonly string[] = [
   "ขนุนแพ็ค",
   "ส้มโอแพ็ค",
   "สับปะรดแบบหัว",
+  "สับปะรดถุง",
   // มะม่วง and its commercial varieties
   "มะม่วง",
   "มหาชนก",
@@ -188,6 +190,7 @@ const FRUIT: readonly string[] = [
 ];
 
 const VEGETABLE: readonly string[] = [
+  "แครอทเบบี้", "ดอกผักปลัง", "แรดิช", "เห็ดฮิเมจิ",
   // herbs
   "กระชาย",
   "กะเพรา",

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { createServiceClient } from "@/lib/supabase/server";
 import { timed } from "@/lib/supabase/timing";
@@ -114,6 +115,10 @@ export default async function DataQualityInboxPage({ searchParams }: PageProps) 
             }
           />
         </div>
+
+        <Link className="inline-block text-sm text-blue-700 underline" href={{
+          pathname: "/admin/data-quality/produce", query: businessDate ? { date: businessDate } : {},
+        }}>รายการสินค้าที่ต้องตรวจสอบ</Link>
 
         <Card>
           <CardHeader>

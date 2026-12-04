@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { APPROVED_PRODUCT_SPELLINGS, approvedSpellingForUnit } from "./approved-product-spellings";
+import { APPROVED_PRODUCT_SPELLINGS, REVIEWED_MATCHING_SPELLINGS, approvedSpellingForUnit, matchingSpellingForUnit } from "./approved-product-spellings";
 import { canonicalProduceProductIdentity, approvedProductCode } from "./product-vocabulary";
 import { canonicalIdentity } from "@/lib/summary/purchase-planning";
 import { calculateSalesReport, type SalesSourceRow } from "@/lib/sales/calculate";
 import { productNameWarningText } from "./product-name-warning";
+import { produceSectionOf } from "@/lib/summary/produce-section";
 
 test.each([...APPROVED_PRODUCT_SPELLINGS])("approved spelling flows through intake, planning and sales: $alias",({alias,canonicalName,unit})=>{
   expect(approvedSpellingForUnit(alias,unit)).toBe(canonicalName);
@@ -33,4 +34,43 @@ test("unknown and unmatched names remain visible and do not claim matching",()=>
   expect(warning).toContain("ชื่อใกล้เคียง ผักสมมติหนึ่ง");
   expect(warning).toContain("บันทึกตามที่กรอกแล้ว");
   expect(productNameWarningText([])).toBe("");
+});
+test.each([...REVIEWED_MATCHING_SPELLINGS])("matching aliases preserve source identity and recorded money: $alias", ({ alias, canonicalName, unit }) => {
+  expect(matchingSpellingForUnit(alias, unit)).toBe(canonicalName);
+  expect(matchingSpellingForUnit(alias, "มัด")).toBeNull();
+  expect(canonicalProduceProductIdentity(alias, unit)).toBe(alias);
+  expect(canonicalIdentity(alias, unit)?.productName).toBe(canonicalName);
+  const issued: SalesSourceRow = {
+    sourceId: "Csynthetic", marketName: "ตลาดสมมติ", sessionId: "withdraw",
+    sessionKind: "main", productName: alias, unit, quantity: 5, transactionType: "เบิก",
+    enteredPriceSatang: 1300,
+  };
+  const returned: SalesSourceRow = {
+    ...issued, sessionId: "return", productName: canonicalName, quantity: 2, transactionType: "คืน",
+    enteredPriceSatang: 1700,
+  };
+  const report = calculateSalesReport({ businessDate: "2026-10-01", rows: [issued, returned], requireReturnEvidence: true });
+  expect(report.markets.flatMap(market => market.rows)).toMatchObject([{
+    productName: canonicalName, expectedSalesSatang: null, reasons: ["return_price_mismatch"],
+    recordedWithdrawalSatang: 6500, recordedGoodReturnSatang: 3400,
+  }]);
+  expect(issued.productName).toBe(alias);
+  expect(returned.enteredPriceSatang).toBe(1700);
+});
+
+test("retains distinct identity for grapes, items, and qualified orange names", () => {
+  expect(matchingSpellingForUnit("องุ่นไรออส", "โล")).toBeNull();
+  expect(matchingSpellingForUnit("องุ่นไร้แดง", "โล")).toBeNull();
+  expect(produceSectionOf("องุ่นไรออส")).toBe("fruit");
+  expect(matchingSpellingForUnit("สายน้ำผึ้ง", "โล")).toBeNull();
+  expect(matchingSpellingForUnit("สับปะรด", "ลูก")).toBeNull();
+  expect(matchingSpellingForUnit("สับปะรด", "ถุง")).toBeNull();
+  expect(canonicalProduceProductIdentity("สับปะรด", "ถุง")).toBe("สับปะรด");
+  expect(canonicalIdentity("สับปะรดถุง", "ถุง")?.productName).toBe("สับปะรดถุง");
+  expect(matchingSpellingForUnit("ส้บปะรด", "ถุง")).toBeNull();
+  for (const name of ["แครอทเบบี้", "ดอกผักปลัง", "แรดิช", "เห็ดฮิเมจิ"]) {
+    expect(produceSectionOf(name)).toBe("vegetable");
+    expect(matchingSpellingForUnit(name, "แพค")).toBeNull();
+  }
+  expect(produceSectionOf("ยอดผัก")).toBe("other");
 });

@@ -1124,7 +1124,7 @@ test("synthetic scoped PDF keeps document exposure and shows partial verified fr
       product_name: name, unit: "โล", quantity, price_per_unit: 1 });
   }
   for (const session of db.rows("produce_sessions")) session.session_date = day;
-  add("durian", "เบิก", "ส้บปะรด", 8400);
+  add("durian", "เบิก", "สับปะรดถุง", 8400);
   add("durian", "คืน", "สับปะรดถุง", 2650.50);
   add("fruit", "เบิก", "ผักบุ้ง", 5400.35);
   add("fruit", "คืน", "ผักบุ้ง", 2444.25);

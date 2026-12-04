@@ -101,17 +101,32 @@ test("document exposure preserves 17 omitted rows in a synthetic scenario", () =
   expect(coverage.unclassified.count).toBeGreaterThanOrEqual(15);
 });
 
-test("report pineapple alias requires same market, round, unit and price", async () => {
-  const { matchFruitReportAliases } = await import("./morning-brief-service");
-  const row = {...scopeFixture().rows[0], product_name:"ส้บปะรด", transaction_type:"เบิก"};
-  const returned = {...row, product_name:"สับปะรดถุง", transaction_type:"คืน"};
-  const matched = (other: typeof returned | Record<string,unknown>) =>
-    matchFruitReportAliases([row,other] as never)[0]!.product_name;
-  expect(matched(returned)).toBe("สับปะรดถุง");
-  for (const change of [{unit:"ลูก"}, {market_name:"อีกตลาด"}, {accountability_round_id:"อีกวัน"},
-    {price_per_unit:123}, {product_name:"สับปะรด"}, {product_name:"องุ่นไรออส"}])
-    expect(matched({...returned,...change})).toBe("ส้บปะรด");
-  expect(row.product_name).toBe("ส้บปะรด");
+test("fruit report only pairs pineapple when product identity and unit agree", async () => {
+  async function report(issuedName: string, returnedName: string, issueUnit: string, returnUnit = issueUnit) {
+    const { db, client } = scopeFixture();
+    const docs = db.rows("produce_transactions");
+    Object.assign(docs.find(row => row.id === "fruit-เบิก")!,
+      { product_name: issuedName, unit: issueUnit, quantity: 9, price_per_unit: 17 });
+    Object.assign(docs.find(row => row.id === "fruit-คืน")!,
+      { product_name: returnedName, unit: returnUnit, quantity: 3, price_per_unit: 17 });
+    return loadMorningBriefReport(client, DATE, "fruit");
+  }
+
+  const sameName = await report("สับปะรดถุง", "สับปะรดถุง", "ถุง");
+  expect(sameName.verifiedFruitReturns).toContainEqual({ name: "สับปะรดถุง", unit: "ถุง", quantity: 3 });
+  const spellingOnly = await report("ส้บปะรด", "สับปะรด", "ลูก");
+  expect(spellingOnly.verifiedFruitReturns).toContainEqual({ name: "สับปะรด", unit: "ลูก", quantity: 3 });
+
+  for (const [name, unit] of [["สับปะรด", "ถุง"], ["ส้บปะรด", "ถุง"], ["สับปะรด", "ลูก"]] as const) {
+    const crossName = await report(name, "สับปะรดถุง", unit, "ถุง");
+    expect(crossName.documentTotals).toEqual(sameName.documentTotals);
+    expect(crossName.fruitCoverage?.sources).toContainEqual(expect.objectContaining({ name, unit }));
+    expect(crossName.verifiedFruitReturns?.some(row => row.name.startsWith("สับปะรด"))).toBe(false);
+    expect(crossName.salesDetails?.filter(row => [name, "สับปะรดถุง"].includes(row.productName))
+      .map(row => [row.productName, row.expectedSalesSatang])).toEqual([
+        [name, null], ["สับปะรดถุง", null],
+      ]);
+  }
 });
 
 test("missing good returns and an explicitly zero good return stay distinguishable", async () => {
