@@ -7,7 +7,7 @@ import {
 } from "@/lib/physical-inventory/house-stock-report";
 import { quantityTimesSatang, salesRoundMarketKey, toMilliQuantity, type SalesIdentityRow } from "@/lib/sales/calculate";
 import { fetchSalesProduceRows, loadSalesReport, loadProduceFailureScan, type SalesMarketFilter } from "@/lib/sales/load";
-import { approvedSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { matchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName } from "./remaining-fruit";
 import { canonicalMarketLabel } from "@/lib/market";
@@ -295,7 +295,7 @@ function verifiedFruitRows(rows: DocumentRows, sales: SalesIdentityRow[]) {
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     if (!row.accountability_round_id || !row.product_name || !row.unit) continue;
-    const name = approvedSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name);
+    const name = matchingSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name);
     const id = key(salesRoundMarketKey(row.accountability_round_id), name, row.unit);
     const group = groups.get(id) ?? [];
     group.push(row);

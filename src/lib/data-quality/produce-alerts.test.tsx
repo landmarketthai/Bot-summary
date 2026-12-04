@@ -174,6 +174,38 @@ describe("authenticated produce alerts", () => {
     expect(download?.props.markdown).not.toContain("ตัวอย่างสวนทดสอบ");
   });
 
+  test("reviewed names clear name alerts without dropping independent documentary exceptions", async () => {
+    db.seed("produce_transactions", [
+      row("box-issued", "ผลไมักล่อง", { unit: "กล่อง" }),
+      row("box-returned", "ผลไม้กล่อง", { unit: "กล่อง", transaction_type: "คืน", quantity: 2 }),
+      row("pineapple-issued", "สับปะรด", { unit: "ถุง" }),
+      row("pineapple-returned", "สับปะรดถุง", { unit: "ถุง", transaction_type: "คืน", price_per_unit: 27 }),
+      row("grapes-issued", "องุ่นไรออส"),
+      row("grapes-returned", "องุ่นไรออส", { transaction_type: "คืน", quantity: 4 }),
+      row("separate-grapes", "องุ่นไร้แดง", { transaction_type: "คืน", quantity: 1 }),
+      row("green-only", "เเอปเปิ้ลเขียว", { unit: "ลูก" }),
+      row("plain-return", "แอปเปิ้ล", { unit: "ลูก", transaction_type: "คืน" }),
+    ]);
+    try {
+      const pageView = await page(props);
+      const alerts = panel(pageView)!.props.alerts;
+      expect(alerts).toHaveLength(5);
+      const reasons = Object.fromEntries(alerts.map(alert => [alert.originalName, alert.reasons]));
+      expect(reasons).toEqual({
+        "สับปะรดถุง": ["return_price_mismatch"],
+        "องุ่นไรออส": ["return_above_issue"],
+        "องุ่นไร้แดง": ["unmatched_return"],
+        "เเอปเปิ้ลเขียว": ["unmatched_withdrawal"],
+        "แอปเปิ้ล": ["unmatched_return"],
+      });
+      const markdown = exportButton(pageView)!.props.markdown;
+      expect(markdown).toContain('"recorded_name": "เเอปเปิ้ลเขียว"');
+      expect(markdown).toContain('"recorded_value_baht": "81.00"');
+    } finally {
+      db = fixture();
+    }
+  });
+
   test("a non-admin causes no privileged data read", async () => {
     const before = reads;
     admin = false;

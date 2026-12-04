@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { APPROVED_PRODUCT_SPELLINGS, approvedSpellingForUnit } from "@/lib/produce/approved-product-spellings";
-import { exactLineTotalScaled, scaledToSatang } from "@/lib/produce/exact-line-total";
+import { APPROVED_PRODUCT_SPELLINGS, REVIEWED_MATCHING_SPELLINGS, matchingSpellingForUnit, reviewedMatchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { exactLineTotalScaled, scaledToSatang, toScaledDecimal } from "@/lib/produce/exact-line-total";
 import { filteredProductNameCandidates } from "@/lib/produce/semantic-name-advice";
 import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import { isStrictBusinessDate } from "@/lib/sales/cron";
@@ -14,7 +14,8 @@ import { normalizeProductName } from "@/lib/summary/remaining-fruit";
 import { baseTransactionType } from "@/lib/summary/transactions";
 
 type Context = { roundMarkets: Record<string, string | null>; qaRoundIds: string[] };
-type Reason = "category" | "spelling" | "unmatched_return";
+type Reason = "category" | "spelling" | "unmatched_return" | "unmatched_withdrawal"
+  | "return_above_issue" | "return_price_mismatch";
 type MoneyScope = "fruit_documents" | "vegetable_documents" | "outside_scope" | "missing_value";
 type Rows = Awaited<ReturnType<typeof fetchSalesProduceRows>>;
 export type ProduceAlert = {
@@ -33,12 +34,44 @@ export type ProduceAlert = {
 
 const textKey = (value: string | null) => value?.normalize("NFC").replace(/\s+/g, " ").trim() ?? "";
 const identity = (name: string, unit: string | null) =>
-  approvedSpellingForUnit(name, unit) ?? normalizeProductName(name);
+  matchingSpellingForUnit(name, unit) ?? normalizeProductName(name);
+
+function documentIssues(rows: Rows): Reason[] {
+  const issues: Reason[] = [];
+  const withdrawals = rows.filter(row => baseTransactionType(row.transaction_type) === "เบิก");
+  const returns = rows.filter(row => {
+    const kind = baseTransactionType(row.transaction_type);
+    return kind === "คืน" || kind === "คืนเสีย";
+  });
+  if (!withdrawals.length || !returns.length) return issues;
+
+  const totalQuantity = (lines: Rows) => {
+    const quantities = lines.map(row => toScaledDecimal(row.quantity, 3));
+    return quantities.some(quantity => quantity == null || quantity < BigInt(0))
+      ? null : quantities.reduce<bigint>((sum, quantity) => sum + quantity!, BigInt(0));
+  };
+  const issueQuantity = totalQuantity(withdrawals);
+  const returnQuantity = totalQuantity(returns);
+  if (issueQuantity != null && returnQuantity != null && returnQuantity > issueQuantity) {
+    issues.push("return_above_issue");
+  }
+  // Compare recorded per-unit prices only. Basis-priced rows remain subject
+  // to the report's existing evidence checks.
+  const plainPrice = (row: Rows[number]) =>
+    row.basis_quantity == null && row.basis_price == null ? toScaledDecimal(row.price_per_unit, 2) : null;
+  const issuePrices = new Set(withdrawals.map(plainPrice));
+  if (!issuePrices.has(null) && returns.some(row => {
+    const price = plainPrice(row);
+    return price != null && !issuePrices.has(price);
+  })) issues.push("return_price_mismatch");
+  return issues;
+}
 
 function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[] {
   const qa = new Set(context.qaRoundIds);
   const groups = new Map<string, ProduceAlert>();
   const withdrawals = new Map<string, Set<string>>();
+  const cohorts = new Map<string, Rows>();
   const evidence = rows.filter(row => !qa.has(row.accountability_round_id ?? "")
     && !isQaMarketLabel(canonicalMarketLabel(row.market_name)));
   const roundMarketKey = (row: Rows[number]) => {
@@ -50,13 +83,21 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
   const itemKey = (row: Rows[number]) =>
     JSON.stringify([identity(textKey(row.product_name), row.unit), normalizeUnitAlias(row.unit ?? "")]);
 
+  const cohortKey = (marketKey: string, row: Rows[number]) => JSON.stringify([marketKey, itemKey(row)]);
   for (const row of evidence) {
     const key = roundMarketKey(row);
+    if (key) {
+      const id = cohortKey(key, row);
+      const group = cohorts.get(id) ?? [];
+      group.push(row);
+      cohorts.set(id, group);
+    }
     if (!key || baseTransactionType(row.transaction_type) !== "เบิก") continue;
     const items = withdrawals.get(key) ?? new Set<string>();
     items.add(itemKey(row));
     withdrawals.set(key, items);
   }
+  const cohortIssues = new Map<string, Reason[]>();
   for (const row of evidence) {
     if (!row.id) continue;
     const original = row.product_name;
@@ -64,8 +105,10 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     const canonical = identity(name, row.unit);
     const categoryUnknown = produceSectionOf(canonical) === "other" && !codeTableCategory(canonical);
     const approved = APPROVED_PRODUCT_SPELLINGS.find(entry => entry.alias === name);
-    const unitMismatch = !!approved && !approvedSpellingForUnit(name, row.unit);
-    const suggestions = canonical === name && !approved ? filteredProductNameCandidates(name) : [];
+    const reviewed = REVIEWED_MATCHING_SPELLINGS.find(entry => entry.alias === name);
+    const unitMismatch = (!!approved || (reviewed && name !== "สับปะรด")) && !matchingSpellingForUnit(name, row.unit);
+    const reviewedDistinct = canonical === "องุ่นไรออส";
+    const suggestions = canonical === name && !approved && !reviewedDistinct ? filteredProductNameCandidates(name) : [];
     const kind = baseTransactionType(row.transaction_type);
     const roundKey = roundMarketKey(row);
     const issued = roundKey ? withdrawals.get(roundKey) : undefined;
@@ -74,6 +117,22 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     if (categoryUnknown) reasons.push("category");
     if (unitMismatch || suggestions.length) reasons.push("spelling");
     if (unmatched) reasons.push("unmatched_return");
+    const unit = normalizeUnitAlias(row.unit ?? "");
+    const reviewedFamily = REVIEWED_MATCHING_SPELLINGS.some(entry =>
+      entry.canonicalName === canonical && entry.unit === unit);
+    if (roundKey && (reviewedFamily || reviewedDistinct)) {
+      const id = cohortKey(roundKey, row);
+      const cohort = cohorts.get(id) ?? [];
+      if (kind === "เบิก" && reviewedMatchingSpellingForUnit(name, row.unit)
+        && !cohort.some(doc => baseTransactionType(doc.transaction_type) === "คืน")) {
+        reasons.push("unmatched_withdrawal");
+      }
+      if (kind === "คืน" || kind === "คืนเสีย") {
+        const issues = cohortIssues.get(id) ?? documentIssues(cohort);
+        cohortIssues.set(id, issues);
+        reasons.push(...issues);
+      }
+    }
     if (!reasons.length) continue;
 
     const round = row.accountability_round_id;

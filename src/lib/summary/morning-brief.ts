@@ -2,6 +2,7 @@ import { canonicalMarketLabel } from "@/lib/market";
 import { isSoldOutByAbsentReturn, satangToBahtText, type SalesReport, type SalesIdentityRow } from "@/lib/sales/calculate";
 import type { SalesValueStatus } from "@/lib/sales/calculate";
 import { PRODUCT_CODE_ENTRIES } from "@/lib/produce/product-code/dictionary";
+import { reviewedMatchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import type {
   PurchasePlanningReport,
@@ -43,7 +44,7 @@ export function morningBriefProductIdentity(productName: string, unit: string): 
   productName: string;
   category: string;
 } {
-  const canonical = canonicalProduceProductIdentity(productName, unit);
+  const canonical = reviewedMatchingSpellingForUnit(productName, unit) ?? canonicalProduceProductIdentity(productName, unit);
   const section = produceSectionOf(canonical);
   const category = CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical);
   return {
