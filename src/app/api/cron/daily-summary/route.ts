@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
   const supabase = createServiceClient();
   const { data: txData, error: txError } = await supabase
     .from("produce_transactions")
-    .select("raw_message_id,staff_name,market_name,transaction_type,total_amount,product_name")
+    .select("raw_message_id,staff_name,market_name,transaction_type,total_amount,product_name,unit")
     .eq("transaction_date", summaryDate)
     .order("staff_name", { ascending: true })
     .order("market_name", { ascending: true });
