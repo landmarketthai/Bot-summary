@@ -15,7 +15,7 @@ import { baseTransactionType } from "@/lib/summary/transactions";
 
 type Context = { roundMarkets: Record<string, string | null>; qaRoundIds: string[] };
 type Reason = "category" | "spelling" | "unmatched_return" | "unmatched_withdrawal"
-  | "return_above_issue" | "return_price_mismatch";
+  | "return_above_issue" | "return_price_mismatch" | "pineapple_form_review";
 type MoneyScope = "fruit_documents" | "vegetable_documents" | "outside_scope" | "missing_value";
 type Rows = Awaited<ReturnType<typeof fetchSalesProduceRows>>;
 export type ProduceAlert = {
@@ -106,7 +106,7 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     const categoryUnknown = produceSectionOf(canonical) === "other" && !codeTableCategory(canonical);
     const approved = APPROVED_PRODUCT_SPELLINGS.find(entry => entry.alias === name);
     const reviewed = REVIEWED_MATCHING_SPELLINGS.find(entry => entry.alias === name);
-    const unitMismatch = (!!approved || (reviewed && name !== "สับปะรด")) && !matchingSpellingForUnit(name, row.unit);
+    const unitMismatch = (!!approved || !!reviewed) && !matchingSpellingForUnit(name, row.unit);
     const reviewedDistinct = canonical === "องุ่นไรออส";
     const suggestions = canonical === name && !approved && !reviewedDistinct ? filteredProductNameCandidates(name) : [];
     const kind = baseTransactionType(row.transaction_type);
@@ -120,11 +120,18 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     const unit = normalizeUnitAlias(row.unit ?? "");
     const reviewedFamily = REVIEWED_MATCHING_SPELLINGS.some(entry =>
       entry.canonicalName === canonical && entry.unit === unit);
-    if (roundKey && (reviewedFamily || reviewedDistinct)) {
+    const bagUnit = unit === "ถุง";
+    const genericPineappleInBagUnit = bagUnit && (canonical === "สับปะรด" || name === "ส้บปะรด");
+    if (roundKey && (reviewedFamily || reviewedDistinct ||
+      (bagUnit && (genericPineappleInBagUnit || canonical === "สับปะรดถุง")))) {
       const id = cohortKey(roundKey, row);
       const cohort = cohorts.get(id) ?? [];
+      const lacksCounterpart = kind === "เบิก"
+        ? !cohort.some(doc => baseTransactionType(doc.transaction_type) === "คืน")
+        : !issued?.has(itemKey(row));
+      if (genericPineappleInBagUnit && lacksCounterpart) reasons.push("pineapple_form_review");
       if (kind === "เบิก" && reviewedMatchingSpellingForUnit(name, row.unit)
-        && !cohort.some(doc => baseTransactionType(doc.transaction_type) === "คืน")) {
+        && lacksCounterpart) {
         reasons.push("unmatched_withdrawal");
       }
       if (kind === "คืน" || kind === "คืนเสีย") {
@@ -133,6 +140,7 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
         reasons.push(...issues);
       }
     }
+    if (genericPineappleInBagUnit && !roundKey) reasons.push("pineapple_form_review");
     if (!reasons.length) continue;
 
     const round = row.accountability_round_id;

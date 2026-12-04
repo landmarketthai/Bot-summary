@@ -178,7 +178,7 @@ describe("authenticated produce alerts", () => {
     db.seed("produce_transactions", [
       row("box-issued", "ผลไมักล่อง", { unit: "กล่อง" }),
       row("box-returned", "ผลไม้กล่อง", { unit: "กล่อง", transaction_type: "คืน", quantity: 2 }),
-      row("pineapple-issued", "สับปะรด", { unit: "ถุง" }),
+      row("pineapple-issued", "สับปะรดถุง", { unit: "ถุง" }),
       row("pineapple-returned", "สับปะรดถุง", { unit: "ถุง", transaction_type: "คืน", price_per_unit: 27 }),
       row("grapes-issued", "องุ่นไรออส"),
       row("grapes-returned", "องุ่นไรออส", { transaction_type: "คืน", quantity: 4 }),
@@ -201,6 +201,32 @@ describe("authenticated produce alerts", () => {
       const markdown = exportButton(pageView)!.props.markdown;
       expect(markdown).toContain('"recorded_name": "เเอปเปิ้ลเขียว"');
       expect(markdown).toContain('"recorded_value_baht": "81.00"');
+    } finally {
+      db = fixture();
+    }
+  });
+
+  test("same-price bag-unit names stay separate in the dashboard and export", async () => {
+    db.seed("produce_transactions", [
+      row("generic-issue", "สับปะรด", { unit: "ถุง" }),
+      row("bag-return", "สับปะรดถุง", { unit: "ถุง", transaction_type: "คืน" }),
+      row("exact-issue", "สับปะรดถุง", { unit: "ถุง", accountability_round_id: "round-c" }),
+      row("exact-return", "สับปะรดถุง", { unit: "ถุง", transaction_type: "คืน", accountability_round_id: "round-c" }),
+    ]);
+    try {
+      const view = await page(props);
+      const alerts = panel(view)!.props.alerts;
+      expect(alerts).toHaveLength(2);
+      expect(alerts).toContainEqual(expect.objectContaining({
+        originalName: "สับปะรด", reasons: ["pineapple_form_review"],
+      }));
+      expect(alerts).toContainEqual(expect.objectContaining({
+        originalName: "สับปะรดถุง", reasons: ["unmatched_return"],
+      }));
+      const markdown = exportButton(view)!.props.markdown;
+      expect(markdown).toContain('"recorded_name": "สับปะรด"');
+      expect(markdown).toContain('"recorded_name": "สับปะรดถุง"');
+      expect(markdown.match(/"recorded_value_baht": "75.00"/g)).toHaveLength(2);
     } finally {
       db = fixture();
     }

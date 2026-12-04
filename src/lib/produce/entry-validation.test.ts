@@ -765,6 +765,13 @@ describe("reviewed exact matching spellings", () => {
       { product_name: "สับปะรด", unit: "ถุง", quantity: 3 },
       { product_name: "เเอปเปิ้ลเขียว", unit: "ลูก", quantity: 3 },
     ]));
-    expect(result.reconciliation).toMatchObject([{ kind: "product_not_withdrawn", productName: "แอปเปิ้ล" }]);
+    expect(result.reconciliation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "product_not_withdrawn", productName: "สับปะรดถุง" }),
+      expect.objectContaining({ kind: "product_not_withdrawn", productName: "แอปเปิ้ล" }),
+    ]));
+    const exact = bound(session([
+      item({ product_name: "สับปะรดถุง", unit: "ถุง", transaction_type: "คืน" }),
+    ]), master([{ product_name: "สับปะรดถุง", unit: "ถุง", quantity: 3 }]));
+    expect(exact.reconciliation).toEqual([]);
   });
 });

@@ -893,7 +893,7 @@ describe("purchase planning — unattributable withdrawal safety", () => {
         { kind: "product_unit", productName: "ทับทิม", unit: "ลูก" },
       ],
     });
-    const pineapple = report.items.find((i) => i.productName === "สับปะรดถุง")!;
+    const pineapple = report.items.find((i) => i.productName === "สับปะรด" && i.unit === "ถุง")!;
     expect(pineapple.houseStockQuantity).toBe(0);
     expect(pineapple.nextDayGoodStockQuantity).toBe(10);
     expect(pineapple.status).toBe("strong");

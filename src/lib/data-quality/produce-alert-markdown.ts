@@ -55,6 +55,7 @@ export function produceAlertMarkdown(alerts: ProduceAlert[], date: string) {
       "- `unmatched_return` ชื่อหรือหน่วยคืนไม่ตรงกับใบเบิกในรอบ",
       "- `unmatched_withdrawal` มีใบเบิก แต่ยังไม่พบคืนดีที่ตรงกัน",
       "- `return_above_issue` จำนวนคืนรวมสูงกว่าที่เบิก",
+      "- `pineapple_form_review` สับปะรดหน่วยถุงยังไม่พบชื่อเดียวกันในเอกสารอีกฝั่ง",
       "- `return_price_mismatch` ราคาต่อหน่วยฝั่งคืนไม่พบในใบเบิกของรอบ",
       "- `fruit_documents` อยู่ในยอดเอกสารตลาดผลไม้",
       "- `vegetable_documents` อยู่ในยอดเอกสารตลาดผัก",

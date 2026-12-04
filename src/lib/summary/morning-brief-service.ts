@@ -326,33 +326,6 @@ function verifiedFruitRows(rows: DocumentRows, sales: SalesIdentityRow[]) {
   return verified;
 }
 
-/** Report-only alias. A compatible opposite document must identify the same packaged item. */
-export function matchFruitReportAliases(rows: DocumentRows) {
-  const canonical = "สับปะรดถุง";
-  const alias = "ส้บปะรด";
-  const key = (row: typeof rows[number]) => JSON.stringify([
-    row.accountability_round_id, row.market_name?.trim(), normalizeUnitAlias(row.unit ?? ""),
-  ]);
-  const candidates = new Map<string, typeof rows>();
-  for (const row of rows) {
-    if (![alias, canonical].includes(row.product_name?.trim() ?? "") || !row.accountability_round_id
-      || !row.market_name?.trim() || !row.unit?.trim()) continue;
-    const group = candidates.get(key(row)) ?? [];
-    group.push(row);
-    candidates.set(key(row), group);
-  }
-  return rows.map(row => {
-    if (row.product_name?.trim() !== alias) return row;
-    const group = candidates.get(key(row));
-    const kind = baseTransactionType(row.transaction_type);
-    if (!group || (kind !== "เบิก" && kind !== "คืน") || !group.some(other =>
-      other.product_name?.trim() === canonical && baseTransactionType(other.transaction_type) === (kind === "เบิก" ? "คืน" : "เบิก")
-    )) return row;
-    if (!compatibleDocumentPrices(group)) return row;
-    return { ...row, product_name: canonical };
-  });
-}
-
 export async function loadMorningBriefReport(
   supabase: Supabase,
   businessDate: string,
@@ -417,11 +390,10 @@ export async function loadMorningBriefReport(
     loadHouseStock(supabase, businessDate, reportScope),
     loadProduceFailureScan(supabase, businessDate, marketFilter),
   ]);
-  const salesRows = reportScope === "fruit" ? matchFruitReportAliases(produceRows) : produceRows;
   const [purchasePlanning, sales, reconciliation, whiteSheetStatus] = await Promise.all([
-    loadPurchasePlanningReport(supabase, businessDate, { rows: salesRows, marketFilter, failures,
+    loadPurchasePlanningReport(supabase, businessDate, { rows: produceRows, marketFilter, failures,
       houseStock: reportScope === "vegetable" ? { status: "none" } : undefined }),
-    loadSalesReport(supabase, businessDate, { requireReturnEvidence: true, rows: salesRows, marketFilter, failures, roundMarketLabels: roundMarkets }),
+    loadSalesReport(supabase, businessDate, { requireReturnEvidence: true, rows: produceRows, marketFilter, failures, roundMarketLabels: roundMarkets }),
     loadReconciliation(supabase, businessDate, marketFilter),
     loadWhiteSheetStatus(supabase, businessDate, marketFilter),
   ]);
@@ -448,7 +420,7 @@ export async function loadMorningBriefReport(
   }
   salesSummary.markets = [...markets.values()];
 
-  const verified = reportScope === "fruit" ? verifiedFruitRows(salesRows, sales.markets.flatMap(market => market.rows)) : undefined;
+  const verified = reportScope === "fruit" ? verifiedFruitRows(produceRows, sales.markets.flatMap(market => market.rows)) : undefined;
   const produceFinancial: NonNullable<MorningBriefReport["produceFinancial"]> = {};
   for (const section of PRODUCE_SECTIONS) {
     const summary = summarizeProduceFinancial(sales, houseStock, section, section === "fruit" ? verified : undefined);

@@ -20,6 +20,7 @@ export function approvedSpellingForUnit(name:string,unit:string|null|undefined):
 }
 export function isReviewedFieldSpelling(name:string,unit:string|null|undefined):boolean {
   const normalized=normalizeUnitAlias(unit??"");
+  if (normalized === "ถุง" && mechanical(name) === "สับปะรดถุง") return true;
   return [...APPROVED_PRODUCT_SPELLINGS, ...REVIEWED_MATCHING_SPELLINGS]
     .some(x => x.unit === normalized && x.canonicalName === mechanical(name));
 }
@@ -33,7 +34,6 @@ export const REVIEWED_MATCHING_SPELLINGS = Object.freeze([
   { alias: "เเอปเปิ้ลเขียว", canonicalName: "แอปเปิ้ลเขียว", unit: "ลูก" },
   { alias: "กล่วยน้ำหว่า", canonicalName: "กล้วยน้ำว้า", unit: "หวี" },
   { alias: "ส้บปะรด", canonicalName: "สับปะรด", unit: "ลูก" },
-  { alias: "สับปะรด", canonicalName: "สับปะรดถุง", unit: "ถุง" },
 ].map(row => Object.freeze(row)));
 
 export function reviewedMatchingSpellingForUnit(name: string, unit: string | null | undefined): string | null {

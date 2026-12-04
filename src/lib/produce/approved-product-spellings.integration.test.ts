@@ -64,6 +64,9 @@ test("retains distinct identity for grapes, items, and qualified orange names", 
   expect(produceSectionOf("องุ่นไรออส")).toBe("fruit");
   expect(matchingSpellingForUnit("สายน้ำผึ้ง", "โล")).toBeNull();
   expect(matchingSpellingForUnit("สับปะรด", "ลูก")).toBeNull();
+  expect(matchingSpellingForUnit("สับปะรด", "ถุง")).toBeNull();
+  expect(canonicalProduceProductIdentity("สับปะรด", "ถุง")).toBe("สับปะรด");
+  expect(canonicalIdentity("สับปะรดถุง", "ถุง")?.productName).toBe("สับปะรดถุง");
   expect(matchingSpellingForUnit("ส้บปะรด", "ถุง")).toBeNull();
   for (const name of ["แครอทเบบี้", "ดอกผักปลัง", "แรดิช", "เห็ดฮิเมจิ"]) {
     expect(produceSectionOf(name)).toBe("vegetable");
