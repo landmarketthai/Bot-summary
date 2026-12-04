@@ -1,7 +1,8 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FakeDatabase } from "@/lib/summary/test-fake-supabase";
+import { ProduceAlertExportButton } from "@/components/data-quality/ProduceAlertExportButton";
 import { ProduceAlertTable } from "@/components/data-quality/ProduceAlertTable";
 import { loadProduceAlerts } from "./produce-alerts";
 
@@ -44,14 +45,19 @@ mock.module("@/lib/supabase/server", () => ({
 }));
 const { default: page } = await import("@/app/(dashboard)/admin/data-quality/produce/page");
 const props = { searchParams: Promise.resolve({ date: DATE }) };
-function panel(node: ReactElement<{ children?: unknown }>): ReactElement<Parameters<typeof ProduceAlertTable>[0]> | undefined {
-  if (node.type === ProduceAlertTable) return node as ReactElement<Parameters<typeof ProduceAlertTable>[0]>;
+function findElement<Props>(
+  node: ReactElement<{ children?: unknown }>, component: (props: Props) => ReactElement,
+): ReactElement<Props> | undefined {
+  if (node.type === component) return node as ReactElement<Props>;
   const children = [node.props.children].flat(Infinity).filter(child => child && typeof child === "object" && "props" in child);
   for (const child of children) {
-    const found = panel(child as ReactElement<{ children?: unknown }>);
+    const found = findElement(child as ReactElement<{ children?: unknown }>, component);
     if (found) return found;
   }
 }
+
+const panel = (node: ReactElement<{ children?: unknown }>) => findElement(node, ProduceAlertTable);
+const exportButton = (node: ReactElement<{ children?: unknown }>) => findElement(node, ProduceAlertExportButton);
 
 describe("authenticated produce alerts", () => {
   test("the admin page groups persisted evidence and labels documentary scope", async () => {
@@ -75,6 +81,97 @@ describe("authenticated produce alerts", () => {
     const html = renderToStaticMarkup(view!);
     expect(html).toContain("อยู่ในยอดเอกสารตลาดผัก");
     expect(html).toContain("ยังไม่มียอดเอกสารที่ใช้ได้");
+  });
+
+  test("Markdown from the page includes collapsed evidence, UTF-8 Thai, zero and unknown", async () => {
+    const name = "ชื่อทดสอบ ```\n<script> & | \u202e";
+    const docs = db.rows("produce_transactions");
+    db.seed("produce_transactions", [...docs,
+      row("private-doc-id", name, {
+        quantity: 0, price_per_unit: 10, transaction_type: "คืน",
+        raw_text: "private chat body", raw_message_id: "private raw message ID",
+        staff_name: "private staff name", account_number: "private account number",
+      }),
+    ]);
+    try {
+      const view = await page(props);
+      expect(renderToStaticMarkup(panel(view)!)).toContain("<details><summary");
+      const download = exportButton(view);
+      expect(download?.props.filename).toBe(`produce-review-${DATE}.md`);
+      expect(renderToStaticMarkup(download!)).toContain("Export Markdown (.md)");
+      const markdown = new TextDecoder().decode(new TextEncoder().encode(download!.props.markdown));
+      expect(markdown).toBe(download!.props.markdown);
+      expect(markdown).toContain("รายการสินค้าที่ต้องตรวจสอบ");
+      expect(markdown.match(/```/g)).toHaveLength(2);
+      for (const excluded of ["<script>", "\u202e", "private-doc-id", "private chat body",
+        "private raw message ID", "private staff name", "private account number",
+        "unknown-1", "round-a", "ตัวอย่างวันอื่น"]) {
+        expect(markdown).not.toContain(excluded);
+      }
+      const data = JSON.parse(markdown.split("```")[1]!.slice(4));
+      expect(data.business_date).toBe(DATE);
+      expect(data.groups).toContainEqual({
+        recorded_name: name, market: "ราชพฤกษ์", recorded_market: "ราชพฤกษ์",
+        round_in_file: expect.stringMatching(/^รอบ [0-9]+$/),
+        reasons: expect.arrayContaining(["category"]), advisory_spelling_suggestions: [],
+        lines: [{ kind: "คืน", quantity: 0, unit: "โล", recorded_value_baht: "0.00", document_coverage: "fruit_documents" }],
+      });
+      expect(data.groups).toContainEqual(expect.objectContaining({
+        recorded_name: "ตัวอย่างสวนทดสอบ", market: "ราชพฤกษ์",
+        lines: [
+          { kind: "เบิก", quantity: 3, unit: "โล", recorded_value_baht: "75.00", document_coverage: "fruit_documents" },
+          { kind: "เบิก", quantity: 2, unit: "โล", recorded_value_baht: null, document_coverage: "missing_value" },
+        ],
+      }));
+      expect(exportButton(await page(props))?.props.markdown).toBe(markdown);
+    } finally {
+      db = fixture();
+    }
+  });
+
+  test("the download button saves the selected page data as a UTF-8 Markdown blob", async () => {
+    const { filename, markdown } = exportButton(await page(props))!.props;
+    const link = { href: "", download: "", click: mock(() => {}), remove: mock(() => {}) };
+    const append = mock(() => {});
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const createUrl = spyOn(URL, "createObjectURL").mockReturnValue("blob:synthetic");
+    const revokeUrl = spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    Object.defineProperty(globalThis, "document", { configurable: true, value: {
+      createElement: () => link, body: { append },
+    } });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {
+      setTimeout: (callback: () => void) => callback(),
+    } });
+    try {
+      const button = ProduceAlertExportButton({ filename, markdown });
+      const { onClick } = button.props as { onClick: () => void };
+      onClick();
+      const blob = createUrl.mock.calls[0]?.[0];
+      if (!(blob instanceof Blob)) throw new Error("Expected a Markdown Blob");
+      expect(blob?.type).toBe("text/markdown;charset=utf-8");
+      expect(await blob?.text()).toBe(markdown);
+      expect(link.download).toBe(filename);
+      expect(append).toHaveBeenCalledWith(link);
+      expect(link.click).toHaveBeenCalledTimes(1);
+      expect(link.remove).toHaveBeenCalledTimes(1);
+      expect(revokeUrl).toHaveBeenCalledWith("blob:synthetic");
+    } finally {
+      if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+      else Reflect.deleteProperty(globalThis, "document");
+      if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+      else Reflect.deleteProperty(globalThis, "window");
+      createUrl.mockRestore();
+      revokeUrl.mockRestore();
+    }
+  });
+
+  test("changing the business date changes the filename and the downloaded data", async () => {
+    const otherDate = "2026-10-19";
+    const download = exportButton(await page({ searchParams: Promise.resolve({ date: otherDate }) }));
+    expect(download?.props.filename).toBe(`produce-review-${otherDate}.md`);
+    expect(download?.props.markdown).toContain("ตัวอย่างวันอื่น");
+    expect(download?.props.markdown).not.toContain("ตัวอย่างสวนทดสอบ");
   });
 
   test("a non-admin causes no privileged data read", async () => {
@@ -103,7 +200,9 @@ describe("authenticated produce alerts", () => {
     db = fixture();
     db.rpc = async () => { throw new Error("Produce alert report context unavailable"); };
     try {
-      expect(panel(await page(props))).toBeUndefined();
+      const view = await page(props);
+      expect(panel(view)).toBeUndefined();
+      expect(exportButton(view)).toBeUndefined();
       await expect(loadProduceAlerts(db as never, DATE)).rejects.toThrow("context unavailable");
     } finally {
       db = fixture();

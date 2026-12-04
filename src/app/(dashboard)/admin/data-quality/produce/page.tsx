@@ -4,6 +4,8 @@ import { requireAdminActor } from "@/lib/auth/admin";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { previousBangkokCalendarDateNow } from "@/lib/business-date";
 import { isStrictBusinessDate } from "@/lib/sales/cron";
+import { produceAlertMarkdown } from "@/lib/data-quality/produce-alert-markdown";
+import { ProduceAlertExportButton } from "@/components/data-quality/ProduceAlertExportButton";
 import { loadProduceAlerts } from "@/lib/data-quality/produce-alerts";
 import { DashboardTopBar } from "@/components/dashboard/DashboardTopBar";
 import { ProduceAlertTable } from "@/components/data-quality/ProduceAlertTable";
@@ -33,6 +35,7 @@ export default async function ProduceAlertsPage({ searchParams }: {
               ดูรายการ
             </button>
           </form>
+          {alerts !== null && <ProduceAlertExportButton {...produceAlertMarkdown(alerts, date)} />}
         </div>
         {alerts === null
           ? <p role="alert">โหลดรายการเพื่อตรวจสอบไม่ได้ กรุณาลองใหม่</p>
