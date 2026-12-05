@@ -1118,14 +1118,14 @@ test("synthetic scoped PDF keeps document exposure and shows partial verified fr
   const transactions = db.rows("produce_transactions");
   const seeds = [...transactions];
   transactions.splice(0);
-  function add(scope: string, kind: string, name: string, quantity: number) {
+  function add(scope: string, kind: string, name: string, quantity: number, unit = "โล") {
     const seed = seeds.find(row => row.accountability_round_id === scope && row.transaction_type === kind)!;
     transactions.push({ ...seed, id: String(transactions.length), transaction_date: day,
-      product_name: name, unit: "โล", quantity, price_per_unit: 1 });
+      product_name: name, unit, quantity, price_per_unit: 1 });
   }
   for (const session of db.rows("produce_sessions")) session.session_date = day;
-  add("durian", "เบิก", "ส้บปะรด", 8400);
-  add("durian", "คืน", "สับปะรดถุง", 2650.50);
+  add("durian", "เบิก", "สับปะรดถุง", 8400, "ถุง");
+  add("durian", "คืน", "สับปะรดถุง", 2650.50, "ถุง");
   add("fruit", "เบิก", "ผักบุ้ง", 5400.35);
   add("fruit", "คืน", "ผักบุ้ง", 2444.25);
   add("durian", "เบิก", "องุ่นไรออส", 5002);
@@ -1137,7 +1137,7 @@ test("synthetic scoped PDF keeps document exposure and shows partial verified fr
   const result = await loadMorningBriefReport(client, day, "fruit");
   expect(result.fruitCoverage!.all).toMatchObject({count:21, withdrawalSatang:1881035,returnSatang:690225,damageSatang:0});
   expect(result.fruitFinancial?.salesValueSatang).toBe(574950);
-  expect(result.verifiedFruitReturns).toEqual([{name:"สับปะรดถุง",unit:"โล",quantity:2650.5}]);
+  expect(result.verifiedFruitReturns).toEqual([{name:"สับปะรดถุง",unit:"ถุง",quantity:2650.5}]);
   expect(result.fruitFinancial?.markets.reduce((sum, market) => sum + market.salesValueSatang, 0)).toBe(574950);
   const pdf = MorningBriefA4Doc({report: result, generatedAt: new Date("2026-08-23T03:00:00Z")});
   const text = collectText(pdf).replace(/\s+/g," ");

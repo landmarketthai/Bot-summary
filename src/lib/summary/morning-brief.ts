@@ -45,8 +45,8 @@ export function morningBriefProductIdentity(productName: string, unit: string): 
   category: string;
 } {
   const canonical = reviewedMatchingSpellingForUnit(productName, unit) ?? canonicalProduceProductIdentity(productName, unit);
-  const section = produceSectionOf(canonical);
-  const category = CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical);
+  const section = produceSectionOf(canonical, unit);
+  const category = CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical, unit);
   return {
     productName: canonical,
     // Special packs contain both fruit and vegetables; assign their explicit section.

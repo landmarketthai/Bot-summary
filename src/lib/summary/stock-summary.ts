@@ -84,7 +84,7 @@ function groupByCategory(sections: RemainingFruitMarketSection[]): StockCategory
     for (const item of section.items) {
       if (!hasSellableStock(item)) continue;
 
-      const category = stockCategoryFor(item.fruitName);
+      const category = stockCategoryFor(item.fruitName, item.unit);
       let products = byCategory.get(category);
       if (!products) {
         products = new Map();
