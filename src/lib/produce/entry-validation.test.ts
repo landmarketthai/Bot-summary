@@ -770,3 +770,13 @@ describe("bagged pineapple", () => {
     ]);
   });
 });
+
+describe("Juk orange exact identity", () => {
+  it("recognizes the recorded name and still requires its own withdrawal", () => {
+    expect(bound(session([item({ product_name: "ส้มจุก" })])).reconciliation).toEqual([]);
+    const returned = session([item({ product_name: "ส้มจุก", transaction_type: "คืน" })]);
+    expect(bound(returned, master([{ product_name: "ส้มจีน", quantity: 3 }])).reconciliation)
+      .toMatchObject([{ kind: "product_not_withdrawn", productName: "ส้มจุก" }]);
+    expect(bound(returned, master([{ product_name: "ส้มจุก", quantity: 3 }])).reconciliation).toEqual([]);
+  });
+});
