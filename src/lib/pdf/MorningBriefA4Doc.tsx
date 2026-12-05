@@ -260,7 +260,7 @@ type StockMatrixItem = {
 
 function stockCategory(item: StockMatrixItem): StockPageCategory {
   const identity = morningBriefProductIdentity(item.productName, item.unit);
-  return PRODUCE_SECTION_LABEL[produceSectionOf(identity.productName)] as StockPageCategory;
+  return PRODUCE_SECTION_LABEL[produceSectionOf(identity.productName, item.unit)] as StockPageCategory;
 }
 
 function stockMatrixKey(productName: string, unit: string): string {
