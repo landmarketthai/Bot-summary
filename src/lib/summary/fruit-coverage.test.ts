@@ -192,3 +192,22 @@ test("historical Rios spelling reaches the fruit report under the existing produ
     expect(distinct.verifiedFruitReturns?.some(row => row.name.startsWith("องุ่น"))).toBe(false);
   }
 });
+
+test("the fruit report never substitutes another orange for Juk orange", async () => {
+  const { db, client } = scopeFixture();
+  const docs = db.rows("produce_transactions");
+  const issue = docs.find(row => row.id === "fruit-เบิก")!;
+  const returned = docs.find(row => row.id === "fruit-คืน")!;
+  Object.assign(issue, { product_name: "ส้มจุก", unit: "โล", quantity: 7, price_per_unit: 23 });
+  Object.assign(returned, { product_name: "ส้มจุก", unit: "โล", quantity: 3, price_per_unit: 23 });
+  const exact = await loadMorningBriefReport(client, DATE, "fruit");
+  expect(exact.verifiedFruitReturns).toContainEqual({ name: "ส้มจุก", unit: "โล", quantity: 3 });
+  expect(exact.fruitCoverage?.sources).toContainEqual(expect.objectContaining({
+    name: "ส้มจุก", unit: "โล", category: "fruit", quantity: 3, price: 23,
+  }));
+
+  issue.product_name = "ส้มจีน";
+  const distinct = await loadMorningBriefReport(client, DATE, "fruit");
+  expect(distinct.documentTotals).toEqual(exact.documentTotals);
+  expect(distinct.verifiedFruitReturns?.some(row => row.name === "ส้มจุก")).toBe(false);
+});
