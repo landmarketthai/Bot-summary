@@ -97,12 +97,17 @@ export function isRecognizedBaggedPineapple(productName: string, unit?: string |
     && normalizeUnitAlias(unit ?? "") === "ถุง";
 }
 
+/** Exact field name; keep this fruit independent of other orange varieties. */
+export function isRecognizedJukOrange(productName: string): boolean {
+  return productName.normalize("NFC").trim() === "ส้มจุก";
+}
+
 /**
  * Resolve a (already identity-normalized) product name to a report category.
  * Unknown / blank names return ไม่จัดหมวด. Never guesses.
  */
 export function dictionaryCategoryFor(productName: string, unit?: string | null): ReportCategoryId {
-  if (isRecognizedBaggedPineapple(productName, unit)) return "ม";
+  if (isRecognizedJukOrange(productName) || isRecognizedBaggedPineapple(productName, unit)) return "ม";
   const entry = dictionaryEntryFor(reviewedMatchingSpellingForUnit(productName, unit) ?? productName);
   if (!entry) return UNCATEGORIZED_CATEGORY_ID;
   return isDictionaryCategoryId(entry.categoryCode) ? entry.categoryCode : UNCATEGORIZED_CATEGORY_ID;
