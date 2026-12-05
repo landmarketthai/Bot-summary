@@ -32,6 +32,7 @@ import {
   resolveUnitQuantity,
 } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName } from "@/lib/summary/remaining-fruit";
+import { isRecognizedBaggedPineapple } from "./product-code/category";
 import { isReviewedFieldSpelling, reviewedMatchingSpellingForUnit } from "./approved-product-spellings";
 import { baseTransactionType } from "@/lib/summary/transactions";
 import {
@@ -492,7 +493,7 @@ function vocabularyExceptions(parsed: WeighSession): ProduceValidationReconcilia
   for (const item of [...parsed.items].sort((a, b) => a.item_number - b.item_number)) {
     if (baseTransactionType(item.transaction_type) !== "เบิก") continue;
     const name = item.product_name.normalize("NFC").replace(/\s+/g, " ").trim();
-    if (!name || reviewedMatchingSpellingForUnit(name, item.unit) || seen.has(name)) continue;
+    if (!name || isRecognizedBaggedPineapple(name, item.unit) || reviewedMatchingSpellingForUnit(name, item.unit) || seen.has(name)) continue;
     seen.add(name);
     // A box-suffixed spelling is judged on the identity the master will use,
     // so the operator is not asked to vouch for a name the round already

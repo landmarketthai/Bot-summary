@@ -81,7 +81,7 @@ export function classifyRecovery(input: {
       product_name: canonicalProduceProductIdentity(item.product_name, item.unit),
     })),
   };
-  const sections = [...new Set(persisted.items.map((item) => produceSectionOf(item.product_name)))].sort();
+  const sections = [...new Set(persisted.items.map((item) => produceSectionOf(item.product_name, item.unit)))].sort();
   const totalBaht = Math.round(persisted.items.reduce((sum, item) => sum
     + (item.basis_quantity && item.basis_price != null
       ? (item.quantity ?? 0) * item.basis_price / item.basis_quantity
@@ -90,7 +90,7 @@ export function classifyRecovery(input: {
     sections,
     transactionTypes: [...new Set(persisted.items.map((item) => item.transaction_type))].sort(),
     otherProducts: [...new Set(persisted.items
-      .filter((item) => produceSectionOf(item.product_name) === "other")
+      .filter((item) => produceSectionOf(item.product_name, item.unit) === "other")
       .map((item) => item.product_name))],
     humanCheck: null as string | null,
     itemLines: persisted.items.map((item) =>

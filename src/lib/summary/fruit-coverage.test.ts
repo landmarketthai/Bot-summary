@@ -7,7 +7,7 @@ import { buildMorningBriefMessages } from "./morning-brief-message";
 import { fruitCoverage } from "./fruit-coverage";
 import { morningBriefMarket } from "./morning-brief-identity";
 
-test.each(["ส้มโอเซี่ยน","ส้มโอเชี่ยน","ส้มโอเซียน","ส้มจุก","แคนตาลุป","สับปะรดถุง","แอปเปิ่ลเขียว","แอปเปิัล","แอปเปิัลเขียว","มะม่วงเบา","ฝรัง","แตนตาลุป","ส้มจุกไต้หวัน","ฝรั่งเก่า","องุ่นคืมสัน"])("reviewed exact classification %s",name=>expect(produceSectionOf(name)).toBe("fruit"));
+test.each(["ส้มโอเซี่ยน","ส้มโอเชี่ยน","ส้มโอเซียน","ส้มจุก","แคนตาลุป","สับปะรดถุง","แอปเปิ่ลเขียว","แอปเปิัล","แอปเปิัลเขียว","มะม่วงเบา","ฝรัง","แตนตาลุป","ส้มจุกไต้หวัน","ฝรั่งเก่า","องุ่นคืมสัน"])("reviewed exact classification %s",name=>expect(produceSectionOf(name, name === "สับปะรดถุง" ? "ถุง" : undefined)).toBe("fruit"));
 test("unknown stays visible, source names preserved, other scope excluded",async()=>{
   const {client,db}=scopeFixture();
   const rows=db.rows("produce_transactions");
@@ -101,17 +101,34 @@ test("document exposure preserves 17 omitted rows in a synthetic scenario", () =
   expect(coverage.unclassified.count).toBeGreaterThanOrEqual(15);
 });
 
-test("report pineapple alias requires same market, round, unit and price", async () => {
-  const { matchFruitReportAliases } = await import("./morning-brief-service");
-  const row = {...scopeFixture().rows[0], product_name:"ส้บปะรด", transaction_type:"เบิก"};
-  const returned = {...row, product_name:"สับปะรดถุง", transaction_type:"คืน"};
-  const matched = (other: typeof returned | Record<string,unknown>) =>
-    matchFruitReportAliases([row,other] as never)[0]!.product_name;
-  expect(matched(returned)).toBe("สับปะรดถุง");
-  for (const change of [{unit:"ลูก"}, {market_name:"อีกตลาด"}, {accountability_round_id:"อีกวัน"},
-    {price_per_unit:123}, {product_name:"สับปะรด"}, {product_name:"องุ่นไรออส"}])
-    expect(matched({...returned,...change})).toBe("ส้บปะรด");
-  expect(row.product_name).toBe("ส้บปะรด");
+test("bagged pineapple keeps its own identity and evidence rules in the fruit report", async () => {
+  async function report(issuedName: string, quantity = 3) {
+    const { db, client } = scopeFixture();
+    const docs = db.rows("produce_transactions");
+    Object.assign(docs.find(row => row.id === "fruit-เบิก")!,
+      { product_name: issuedName, unit: "ถุง", quantity: 9, price_per_unit: 17 });
+    Object.assign(docs.find(row => row.id === "fruit-คืน")!,
+      { product_name: "สับปะรดถุง", unit: "ถุง", quantity, price_per_unit: 17 });
+    return loadMorningBriefReport(client, DATE, "fruit");
+  }
+
+  const bag = await report("สับปะรดถุง");
+  expect(bag.verifiedFruitReturns).toContainEqual({ name: "สับปะรดถุง", unit: "ถุง", quantity: 3 });
+  for (const name of ["สับปะรด", "ส้บปะรด"]) {
+    const separate = await report(name);
+    expect(separate.documentTotals).toEqual(bag.documentTotals);
+    expect(separate.fruitCoverage?.sources).toContainEqual(expect.objectContaining({ name, unit: "ถุง" }));
+    expect(separate.verifiedFruitReturns?.some(row => row.name === "สับปะรดถุง")).toBe(false);
+  }
+  const excess = await report("สับปะรดถุง", 10);
+  expect(excess.salesDetails).toContainEqual(expect.objectContaining({
+    productName: "สับปะรดถุง", expectedSalesSatang: null,
+    reasons: expect.arrayContaining(["returns_exceed_withdrawal"]),
+  }));
+  expect(excess.verifiedFruitReturns?.some(row => row.name === "สับปะรดถุง")).toBe(false);
+  expect(excess.documentTotals?.returnSatang).toBe(bag.documentTotals!.returnSatang + 7 * 1700);
+  expect(produceSectionOf("สับปะรดถุง", "ลูก")).toBe("other");
+  expect(produceSectionOf("สับปะรดถุง", "ถุง")).toBe("fruit");
 });
 
 test("missing good returns and an explicitly zero good return stay distinguishable", async () => {

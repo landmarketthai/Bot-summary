@@ -12,6 +12,7 @@
  * this module does not invent aliases and does not mutate the displayed name.
  */
 
+import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import { reviewedMatchingSpellingForUnit } from "../approved-product-spellings";
 import { PRODUCT_CODE_ENTRIES, type ProductCodeEntry } from "./dictionary";
 
@@ -90,11 +91,18 @@ export function dictionaryEntryFor(productName: string): ProductCodeEntry | null
   return BY_CANONICAL_NAME.get(key) ?? null;
 }
 
+/** Match the accepted bagged-pineapple name and bag unit without assigning a code. */
+export function isRecognizedBaggedPineapple(productName: string, unit?: string | null): boolean {
+  return productName.normalize("NFC").trim() === "สับปะรดถุง"
+    && normalizeUnitAlias(unit ?? "") === "ถุง";
+}
+
 /**
  * Resolve a (already identity-normalized) product name to a report category.
  * Unknown / blank names return ไม่จัดหมวด. Never guesses.
  */
 export function dictionaryCategoryFor(productName: string, unit?: string | null): ReportCategoryId {
+  if (isRecognizedBaggedPineapple(productName, unit)) return "ม";
   const entry = dictionaryEntryFor(reviewedMatchingSpellingForUnit(productName, unit) ?? productName);
   if (!entry) return UNCATEGORIZED_CATEGORY_ID;
   return isDictionaryCategoryId(entry.categoryCode) ? entry.categoryCode : UNCATEGORIZED_CATEGORY_ID;

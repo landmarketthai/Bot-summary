@@ -25,7 +25,7 @@ function display(t: Money) {
     returnSatang: Number(scaledToSatang(t.returned)), damageSatang: Number(scaledToSatang(t.damaged)) };
 }
 export function documentProductSection(name: string, unit: string) {
-  return produceSectionOf(matchingSpellingForUnit(name, unit) ?? normalizeProductName(name));
+  return produceSectionOf(matchingSpellingForUnit(name, unit) ?? normalizeProductName(name), unit);
 }
 
 /** Raw document money in assigned scope, independent of sales confirmation. */
@@ -98,7 +98,7 @@ export function fruitCoverage(rows: readonly SourceRow[], financial: MorningBrie
   let duplicateStockKeys = 0;
   if (planning) for (const group of Object.values(planning)) for (const item of group.items ?? []) {
     const identity = morningBriefProductIdentity(item.productName, item.unit);
-    if (produceSectionOf(identity.productName) !== "fruit") continue;
+    if (produceSectionOf(identity.productName, item.unit) !== "fruit") continue;
     const key = stockKey(identity.productName, item.unit);
     if (plannedStock.has(key)) duplicateStockKeys++;
     plannedStock.set(key, item.marketStockQuantity == null ? null : Math.round(item.marketStockQuantity * 1000));

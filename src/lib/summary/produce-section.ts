@@ -49,7 +49,7 @@ const FIELD_FRUIT: ReadonlySet<string> = new Set([
   "สาลีาหิมะ", "น้อบหน่า", "กล้วยเล็บ",
   // Classification only: keep each recorded product name and unit unchanged.
   "ส้มโอเซี่ยน", "ส้มโอเชี่ยน", "ส้มโอเซียน", "ส้มจุก", "แคนตาลุป",
-  "สับปะรดถุง", "แอปเปิ่ลเขียว", "แอปเปิัล", "แอปเปิัลเขียว",
+  "แอปเปิ่ลเขียว", "แอปเปิัล", "แอปเปิัลเขียว",
   "มะม่วงเบา", "ฝรัง", "แตนตาลุป", "ส้มจุกไต้หวัน", "ฝรั่งเก่า", "องุ่นคืมสัน",
 ]);
 const FIELD_VEGETABLE: ReadonlySet<string> = new Set([
@@ -70,7 +70,7 @@ export const PRODUCE_SECTION_LABEL: Record<ProduceSection, string> = {
   fruit: "ผลไม้", vegetable: "ผัก", other: "อื่นๆ",
 };
 
-export function produceSectionOf(productName: string): ProduceSection {
+export function produceSectionOf(productName: string, unit?: string | null): ProduceSection {
   if (BUSINESS_FRUIT.has(productName)) return "fruit";
   if (BUSINESS_VEGETABLE.has(productName) || FIELD_VEGETABLE.has(productName)) return "vegetable";
   if (FIELD_FRUIT.has(productName)) return "fruit";
@@ -83,7 +83,7 @@ export function produceSectionOf(productName: string): ProduceSection {
   }
   // ปลา / อาหารแห้ง / ของแห้ง stay outside fruit and vegetable totals.
   if (category !== undefined) return "other";
-  const stock = stockCategoryFor(productName);
+  const stock = stockCategoryFor(productName, unit);
   return stock === "ผลไม้" || stock === "ทุเรียน" ? "fruit" : stock === "ผัก" ? "vegetable" : "other";
 }
 
