@@ -1,0 +1,179 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/types/database";
+import { APPROVED_PRODUCT_SPELLINGS, matchingSpellingForUnit, reviewedMatchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { exactLineTotalScaled, scaledToSatang, toScaledDecimal } from "@/lib/produce/exact-line-total";
+import { filteredProductNameCandidates } from "@/lib/produce/semantic-name-advice";
+import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
+import { isStrictBusinessDate } from "@/lib/sales/cron";
+import { fetchSalesProduceRows } from "@/lib/sales/load";
+import { isQaMarketLabel } from "@/lib/sales/qa-scopes";
+import { canonicalMarketLabel } from "@/lib/market";
+import { morningBriefMarket } from "@/lib/summary/morning-brief-identity";
+import { codeTableCategory, produceSectionOf } from "@/lib/summary/produce-section";
+import { normalizeProductName } from "@/lib/summary/remaining-fruit";
+import { baseTransactionType } from "@/lib/summary/transactions";
+
+type Context = { roundMarkets: Record<string, string | null>; qaRoundIds: string[] };
+type Reason = "category" | "spelling" | "unmatched_return" | "unmatched_withdrawal"
+  | "return_above_issue" | "return_price_mismatch" | "pineapple_form_review";
+type MoneyScope = "fruit_documents" | "vegetable_documents" | "outside_scope" | "missing_value";
+type Rows = Awaited<ReturnType<typeof fetchSalesProduceRows>>;
+export type ProduceAlert = {
+  key: string;
+  date: string;
+  market: string | null;
+  recordedMarket: string | null;
+  round: string | null;
+  originalName: string | null;
+  unit: string | null;
+  reasons: Reason[];
+  suggestions: string[];
+  lines: { id: string; quantity: number | string | null; kind: string | null;
+    valueSatang: number | null; moneyScope: MoneyScope }[];
+};
+
+const textKey = (value: string | null) => value?.normalize("NFC").replace(/\s+/g, " ").trim() ?? "";
+const identity = (name: string, unit: string | null) =>
+  matchingSpellingForUnit(name, unit) ?? normalizeProductName(name);
+
+function documentIssues(rows: Rows): Reason[] {
+  const issues: Reason[] = [];
+  const withdrawals = rows.filter(row => baseTransactionType(row.transaction_type) === "เบิก");
+  const returns = rows.filter(row => {
+    const kind = baseTransactionType(row.transaction_type);
+    return kind === "คืน" || kind === "คืนเสีย";
+  });
+  if (!withdrawals.length || !returns.length) return issues;
+
+  const totalQuantity = (lines: Rows) => {
+    const quantities = lines.map(row => toScaledDecimal(row.quantity, 3));
+    return quantities.some(quantity => quantity == null || quantity < BigInt(0))
+      ? null : quantities.reduce<bigint>((sum, quantity) => sum + quantity!, BigInt(0));
+  };
+  const issueQuantity = totalQuantity(withdrawals);
+  const returnQuantity = totalQuantity(returns);
+  if (issueQuantity != null && returnQuantity != null && returnQuantity > issueQuantity) {
+    issues.push("return_above_issue");
+  }
+  // Compare recorded per-unit prices only. Basis-priced rows remain subject
+  // to the report's existing evidence checks.
+  const plainPrice = (row: Rows[number]) =>
+    row.basis_quantity == null && row.basis_price == null ? toScaledDecimal(row.price_per_unit, 2) : null;
+  const issuePrices = new Set(withdrawals.map(plainPrice));
+  if (!issuePrices.has(null) && returns.some(row => {
+    const price = plainPrice(row);
+    return price != null && !issuePrices.has(price);
+  })) issues.push("return_price_mismatch");
+  return issues;
+}
+
+function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[] {
+  const qa = new Set(context.qaRoundIds);
+  const groups = new Map<string, ProduceAlert>();
+  const withdrawals = new Map<string, Set<string>>();
+  const cohorts = new Map<string, Rows>();
+  const evidence = rows.filter(row => !qa.has(row.accountability_round_id ?? "")
+    && !isQaMarketLabel(canonicalMarketLabel(row.market_name)));
+  const roundMarketKey = (row: Rows[number]) => {
+    const round = row.accountability_round_id;
+    const market = round && context.roundMarkets[round];
+    const recorded = textKey(row.market_name);
+    return market && recorded ? JSON.stringify([round, market, recorded]) : null;
+  };
+  const itemKey = (row: Rows[number]) =>
+    JSON.stringify([identity(textKey(row.product_name), row.unit), normalizeUnitAlias(row.unit ?? "")]);
+
+  const cohortKey = (marketKey: string, row: Rows[number]) => JSON.stringify([marketKey, itemKey(row)]);
+  for (const row of evidence) {
+    const key = roundMarketKey(row);
+    if (key) {
+      const id = cohortKey(key, row);
+      const group = cohorts.get(id) ?? [];
+      group.push(row);
+      cohorts.set(id, group);
+    }
+    if (!key || baseTransactionType(row.transaction_type) !== "เบิก") continue;
+    const items = withdrawals.get(key) ?? new Set<string>();
+    items.add(itemKey(row));
+    withdrawals.set(key, items);
+  }
+  const cohortIssues = new Map<string, Reason[]>();
+  for (const row of evidence) {
+    if (!row.id) continue;
+    const original = row.product_name;
+    const name = textKey(original);
+    const canonical = identity(name, row.unit);
+    const categoryUnknown = produceSectionOf(canonical, row.unit) === "other" && !codeTableCategory(canonical);
+    const approved = APPROVED_PRODUCT_SPELLINGS.find(entry => entry.alias === name);
+    const unitMismatch = !!approved && !matchingSpellingForUnit(name, row.unit);
+    const suggestions = canonical === name && !approved ? filteredProductNameCandidates(name) : [];
+    const kind = baseTransactionType(row.transaction_type);
+    const roundKey = roundMarketKey(row);
+    const issued = roundKey ? withdrawals.get(roundKey) : undefined;
+    const unmatched = issued && (kind === "คืน" || kind === "คืนเสีย") && !issued.has(itemKey(row));
+    const reasons: Reason[] = [];
+    if (categoryUnknown) reasons.push("category");
+    if (unitMismatch || suggestions.length) reasons.push("spelling");
+    if (unmatched) reasons.push("unmatched_return");
+    const unit = normalizeUnitAlias(row.unit ?? "");
+    // Use the Rios identity already on main. Draft-only alias families do
+    // not participate in these read-side checks.
+    const reviewedRios = unit === "โล" && canonical === "องุ่นไร้ออส";
+    const bagUnit = unit === "ถุง";
+    const genericPineappleInBagUnit = bagUnit && (canonical === "สับปะรด" || name === "ส้บปะรด");
+    if (roundKey && (reviewedRios ||
+      (bagUnit && (genericPineappleInBagUnit || canonical === "สับปะรดถุง")))) {
+      const id = cohortKey(roundKey, row);
+      const cohort = cohorts.get(id) ?? [];
+      const lacksCounterpart = kind === "เบิก"
+        ? !cohort.some(doc => baseTransactionType(doc.transaction_type) === "คืน")
+        : !issued?.has(itemKey(row));
+      if (genericPineappleInBagUnit && lacksCounterpart) reasons.push("pineapple_form_review");
+      if (kind === "เบิก" && reviewedMatchingSpellingForUnit(name, row.unit)
+        && lacksCounterpart) {
+        reasons.push("unmatched_withdrawal");
+      }
+      if (kind === "คืน" || kind === "คืนเสีย") {
+        const issues = cohortIssues.get(id) ?? documentIssues(cohort);
+        cohortIssues.set(id, issues);
+        reasons.push(...issues);
+      }
+    }
+    if (genericPineappleInBagUnit && !roundKey) reasons.push("pineapple_form_review");
+    if (!reasons.length) continue;
+
+    const round = row.accountability_round_id;
+    const market = round ? context.roundMarkets[round] || null : morningBriefMarket(row.market_name) || null;
+    const key = JSON.stringify([date, market, row.market_name, round, original, row.unit]);
+    const group = groups.get(key) ?? {
+      key, date, market, recordedMarket: row.market_name, round, originalName: original, unit: row.unit,
+      reasons: [], suggestions, lines: [],
+    };
+    const scaled = exactLineTotalScaled({ quantity: row.quantity, pricePerUnit: row.price_per_unit,
+      basisQuantity: row.basis_quantity, basisPrice: row.basis_price });
+    const moneyScope = scaled == null || !kind ? "missing_value"
+      : !market ? "outside_scope" : market === "พาซิโอ้ผัก" ? "vegetable_documents" : "fruit_documents";
+    group.reasons = [...new Set([...group.reasons, ...reasons])];
+    group.lines.push({ id: row.id, quantity: row.quantity, kind,
+      valueSatang: scaled == null ? null : Number(scaledToSatang(scaled)), moneyScope });
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) =>
+    (a.market ?? a.recordedMarket ?? "").localeCompare(b.market ?? b.recordedMarket ?? "", "th")
+    || (a.originalName ?? "").localeCompare(b.originalName ?? "", "th"));
+}
+
+/** Reassess persisted evidence on every read, including historic dates.
+ * A warning remains open as long as the source rows and current rules reproduce it. */
+export async function loadProduceAlerts(supabase: SupabaseClient<Database>, date: string) {
+  if (!isStrictBusinessDate(date)) throw new Error("Invalid business date");
+  const [rows, result] = await Promise.all([
+    fetchSalesProduceRows(supabase, date),
+    (supabase as SupabaseClient).rpc("morning_brief_context", { p_date: date, p_scope: "fruit" }),
+  ]);
+  const context = result.data as Context | null;
+  if (result.error || !context?.roundMarkets || !Array.isArray(context.qaRoundIds)) {
+    throw new Error("Produce alert report context unavailable");
+  }
+  return groupAlerts(rows, date, context);
+}
