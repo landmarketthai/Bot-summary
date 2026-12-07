@@ -1,4 +1,5 @@
 import type { ProduceAlert } from "@/lib/data-quality/produce-alerts";
+import { RETURN_PRICE_EVIDENCE_LABELS } from "@/lib/data-quality/produce-alerts";
 import {
   groupProduceReviewReasons,
   PRODUCE_REVIEW_AREAS,
@@ -84,7 +85,7 @@ export function ProduceAlertTable({ alerts, date }: { alerts: ProduceAlert[]; da
                   {alert.suggestions.length > 0 && <div>ชื่อใกล้เคียง {alert.suggestions.join(", ")}</div>}
                 </td>
                 <td className="p-3">
-                  <details open={alert.lines.length === 1}>
+                  <details open={alert.lines.length === 1 || alert.lines.some(line => line.priceEvidence)}>
                     <summary className="cursor-pointer">หลักฐาน {alert.lines.length} รายการ</summary>
                     <ul className="space-y-1 pt-1">
                       {alert.lines.map(line => (
@@ -92,6 +93,17 @@ export function ProduceAlertTable({ alerts, date }: { alerts: ProduceAlert[]; da
                           {line.kind || "ไม่ทราบประเภท"} {line.quantity ?? "—"} {alert.unit || "ไม่ระบุหน่วย"}
                           {" · "}{line.valueSatang == null ? "—" : (line.valueSatang / 100).toFixed(2) + " บาท"}
                           <br /><span className="text-slate-600">{moneyLabels[line.moneyScope]}</span>
+                          {line.priceEvidence && (
+                            <div className="mt-1 text-slate-700">
+                              <p>{RETURN_PRICE_EVIDENCE_LABELS[line.priceEvidence.status]}</p>
+                              <p>ราคาเบิก {line.priceEvidence.withdrawalUnitPrices.length
+                                ? `${line.priceEvidence.withdrawalUnitPrices.join(", ")} บาท/${line.priceEvidence.unit}`
+                                : "—"}</p>
+                              <p>ราคาคืน {line.priceEvidence.returnUnitPrice ?? "—"}
+                                {line.priceEvidence.returnUnitPrice != null && (line.priceEvidence.unit
+                                  ? ` บาท/${line.priceEvidence.unit}` : " บาท · ไม่ระบุหน่วย")}</p>
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ul>
