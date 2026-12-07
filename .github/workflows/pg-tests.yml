@@ -660,6 +660,7 @@ jobs:
       REQUIRE_CLOSE_VALIDATION_RACE_POSTGRES: "1"
       REQUIRE_MARKET_IDENTITY_GUARD_POSTGRES: "1"
       REQUIRE_FINGERPRINT_COMPATIBILITY_POSTGRES: "1"
+      REQUIRE_APPROVED_SPELLING_POSTGRES: "1"
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: postgres
@@ -680,6 +681,10 @@ jobs:
         run: bun run test:pg:legacy-anon-surface-lockdown
       - name: P0-B withdrawal containment real-PostgreSQL suite
         run: bun run test:pg:withdrawal-containment
+      - name: Name-only privacy boundary and LINE matching regression
+        run: bun --no-env-file test src/lib/produce/semantic-name-advice.test.ts src/lib/produce/approved-product-spellings.integration.test.ts src/lib/line/finalizer-authoritative-document.test.ts
+      - name: Approved spelling duplicate and replacement lifecycle real-PostgreSQL suite
+        run: bun --no-env-file test --timeout 60000 src/lib/produce/migration-finalized-session-replacement.pg.test.ts
       - name: P1-A/P1-B pending lifecycle recovery real-PostgreSQL suite
         run: bun run test:pg:pending-lifecycle
       # LINE-calculated money must equal what produce_transactions computes in

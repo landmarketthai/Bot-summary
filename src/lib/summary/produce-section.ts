@@ -33,11 +33,12 @@ const SPECIAL_VEGETABLE: ReadonlySet<string> = new Set(["บวบหอมแ�
 
 /** Business-approved Morning Brief classifications for exact field spellings. */
 const BUSINESS_FRUIT: ReadonlySet<string> = new Set([
+  "ส้มโอเชี่ยน", "แคนตาลูป",
   "กล้วยน้ำหว้า",
   "ลูกพลุน",
   "ลูกพรุน",
   "ลูกไหนดำแดง",
-  "องุ่นมีเม็ด",
+  "องุ่นมีเม็ด", "องุ่นไรออส", "ส้บปะรด",
 ]);
 const BUSINESS_VEGETABLE: ReadonlySet<string> = new Set(["กันจอง"]);
 
@@ -51,6 +52,10 @@ const FIELD_FRUIT: ReadonlySet<string> = new Set([
   "แก้วขมิ้น", "ส้มสายน้ำผึ้ง", "ส้มจีน", "ฝรั่งแด", "ฝรั่งแดงตำหนิ",
   "เซียนทัอ", "สัปปรด", "ผลไม้กลอ่ง", "มะขามปัอม", "แตงโมง",
   "สาลีาหิมะ", "น้อบหน่า", "กล้วยเล็บ",
+  // Classification only: keep each recorded product name and unit unchanged.
+  "ส้มโอเซี่ยน", "ส้มโอเชี่ยน", "ส้มโอเซียน", "แคนตาลุป",
+  "แอปเปิ่ลเขียว", "แอปเปิัล", "แอปเปิัลเขียว",
+  "มะม่วงเบา", "ฝรัง", "แตนตาลุป", "ส้มจุกไต้หวัน", "ฝรั่งเก่า", "องุ่นคืมสัน",
 ]);
 const FIELD_VEGETABLE: ReadonlySet<string> = new Set([
   "มะเขือราชีนี", "มะเขือเทสราชีนี", "หน่อไม้ฝรั่ง", "กะหล่ำปลีม่วง",
@@ -70,7 +75,7 @@ export const PRODUCE_SECTION_LABEL: Record<ProduceSection, string> = {
   fruit: "ผลไม้", vegetable: "ผัก", other: "อื่นๆ",
 };
 
-export function produceSectionOf(productName: string): ProduceSection {
+export function produceSectionOf(productName: string, unit?: string | null): ProduceSection {
   const approved = approvedCategoryFor(productName);
   if (approved) return SECTION_BY_APPROVED_CODE[approved];
   if (BUSINESS_FRUIT.has(productName)) return "fruit";
@@ -85,7 +90,7 @@ export function produceSectionOf(productName: string): ProduceSection {
   }
   // ปลา / อาหารแห้ง / ของแห้ง stay outside fruit and vegetable totals.
   if (category !== undefined) return "other";
-  const stock = stockCategoryFor(productName);
+  const stock = stockCategoryFor(productName, unit);
   return stock === "ผลไม้" || stock === "ทุเรียน" ? "fruit" : stock === "ผัก" ? "vegetable" : "other";
 }
 

@@ -1,4 +1,5 @@
 import { normalizeProductName } from "@/lib/summary/remaining-fruit";
+import { matchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { baseTransactionType } from "@/lib/summary/transactions";
 import { resolveUnitQuantity } from "@/lib/parsers/weigh-session/units";
 import { centralPriceMapKey } from "@/lib/white-sheet/pricing";
@@ -688,7 +689,7 @@ export function calculateSalesReport(input: SalesCalculationInput): SalesReport 
     // Identity fields must be usable before anything can be grouped. A row with
     // no product or no unit is reported under whatever it does have rather than
     // being silently dropped, and its identity is blocked.
-    const productName = rawProduct ? canonicalProduct(rawProduct, knownNames) : "(ไม่ระบุสินค้า)";
+    const productName = rawProduct ? (matchingSpellingForUnit(rawProduct, rawUnit) ?? canonicalProduct(rawProduct, knownNames)) : "(ไม่ระบุสินค้า)";
     const milliQuantity = row.quantity === null ? null : toMilliQuantity(row.quantity);
     const conversion = rawUnit && milliQuantity !== null
       ? resolveUnitQuantity(fromMilliQuantity(milliQuantity), rawUnit)

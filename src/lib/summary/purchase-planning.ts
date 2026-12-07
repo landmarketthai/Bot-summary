@@ -1,3 +1,4 @@
+import { matchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 /**
  * 📦 สรุปสำหรับวางแผนซื้อของ — purchasing-support classification.
  *
@@ -325,7 +326,7 @@ export function canonicalIdentity(
 ): { productName: string; unit: string } | null {
   const rawName = (productName ?? "").trim();
   if (!rawName) return null;
-  const name = normalizeProductName(rawName, PRODUCT_ALIASES);
+  const name = matchingSpellingForUnit(rawName, unit) ?? normalizeProductName(rawName, PRODUCT_ALIASES);
   if (!name) return null;
   const normalizedUnit = normalizeRemainingUnit(unit);
   if (!normalizedUnit) return null;

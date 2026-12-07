@@ -29,6 +29,7 @@ import { baseTransactionType, type TransactionBucket } from "@/lib/summary/trans
 export interface ProduceCategoryRow {
   /** Raw, as-recorded product name — normalization happens inside this module. */
   product_name: string;
+  unit?: string | null;
   /** Raw transaction type — bucketed via baseTransactionType (เบิกเพิ่ม/ชั่งคืนเพิ่ม/คืนเสียเพิ่ม fold in). */
   transaction_type: string;
   /** Baht amount for this row, as a JS float. May be null/invalid — treated as 0 satang. */
@@ -129,8 +130,9 @@ function exactToSatang(exact: number): number {
 export function resolveProduceCategory(
   rawProductName: string,
   knownNames?: ReadonlySet<string>,
+  unit?: string | null,
 ): ReportCategoryId {
-  return dictionaryCategoryFor(normalizeProductName(rawProductName, undefined, knownNames));
+  return dictionaryCategoryFor(normalizeProductName(rawProductName, undefined, knownNames), unit);
 }
 
 interface MutableCategoryEntry {
@@ -290,7 +292,7 @@ export function produceCategoryTotals(
       continue;
     }
 
-    const categoryId = resolveProduceCategory(row.product_name, knownNames);
+    const categoryId = resolveProduceCategory(row.product_name, knownNames, row.unit);
     const map = byBucket[bucket];
     const entry = map.get(categoryId) ?? { id: categoryId, totalSatang: 0, itemCount: 0 };
     entry.totalSatang += roundPerRow

@@ -150,6 +150,16 @@ describe("dailySummaryCategoryLedgers", () => {
       ?? new Map<string, CategoryLedgerEntry[]>();
   }
 
+  it("classifies the exact Rios name by unit without changing daily money", () => {
+    const ledger = ledgersFor([
+      tx({ product_name: "องุ่นไรออส", unit: "โล", total_amount: 49.5 }),
+      tx({ product_name: "องุ่นไรออส", unit: "ถุง", total_amount: 21 }),
+    ]).get(key("กี้", "ตลาด A"))!;
+    expect(ledger).toMatchObject([
+      { id: "ม", withdrawnSatang: 4950 }, { id: "uncategorized", withdrawnSatang: 2100 },
+    ]);
+  });
+
   /**
    * Bit-for-bit copy of DailySummaryService.recalculate's own bucketing loop
    * (src/lib/line/daily-summary-service.ts), so the parity assertions below

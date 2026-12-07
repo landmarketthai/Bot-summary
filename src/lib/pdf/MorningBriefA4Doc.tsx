@@ -1,7 +1,8 @@
 import React from "react";
+import { FruitRemittanceDoc } from "./FruitRemittanceDoc";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { formatThaiDate } from "@/lib/date";
-import { morningBriefProductIdentity, morningBriefUnassignedLines, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
+import { morningBriefProductIdentity, morningBriefUnassignedLines, fruitCoverageLines, fruitCoverageNeedsReview, documentNetLine, type MorningBriefReport, type MorningBriefFruitFinancialSummary } from "@/lib/summary/morning-brief";
 import { PRODUCE_SECTIONS, PRODUCE_SECTION_LABEL, produceSectionOf } from "@/lib/summary/produce-section";
 
 function bahtFromSatang(satang: number): string {
@@ -249,6 +250,7 @@ type StockPageCategory = typeof STOCK_CATEGORIES[number];
 
 type StockMatrixItem = {
   productName: string;
+  originalProductName?: string | null;
   category: string;
   unit: string;
   houseStockQuantity: number | null;
@@ -258,26 +260,43 @@ type StockMatrixItem = {
 
 function stockCategory(item: StockMatrixItem): StockPageCategory {
   const identity = morningBriefProductIdentity(item.productName, item.unit);
-  return PRODUCE_SECTION_LABEL[produceSectionOf(identity.productName)] as StockPageCategory;
+  return PRODUCE_SECTION_LABEL[produceSectionOf(identity.productName, item.unit)] as StockPageCategory;
 }
 
 function stockMatrixKey(productName: string, unit: string): string {
   return `${productName}\u0000${displayUnit(unit)}`;
 }
 
-function stockMatrixItems(report: MorningBriefReport): StockMatrixItem[] {
+function stockMatrixItems(report: MorningBriefReport, fruitDaily = false): StockMatrixItem[] {
   const byKey = new Map<string, StockMatrixItem>();
 
   for (const item of (["strong", "surplus", "reduce", "unknown"] as const)
     .flatMap((status) => report.purchasePlanning[status].items ?? [])) {
     byKey.set(stockMatrixKey(item.productName, item.unit), {
       productName: item.productName,
+      originalProductName: item.originalProductName,
       category: item.category,
       unit: item.unit,
       houseStockQuantity: item.houseStockQuantity ?? null,
       marketStockQuantity: item.marketStockQuantity ?? null,
       totalRemainingQuantity: item.totalRemainingQuantity ?? null,
     });
+  }
+
+  if (fruitDaily && report.fruitCoverage && report.verifiedFruitReturns) {
+    const returned = new Map<string, number>();
+    for (const item of report.verifiedFruitReturns) {
+      const key = stockMatrixKey(item.name, item.unit);
+      if (!byKey.has(key)) byKey.set(key, { productName: item.name, unit: item.unit, category: "ผลไม้",
+        marketStockQuantity: null, houseStockQuantity: null, totalRemainingQuantity: null });
+      returned.set(key, (returned.get(key) ?? 0) + Math.round(item.quantity * 1000));
+    }
+    for (const [key, item] of byKey) {
+      const milli = returned.get(key);
+      item.marketStockQuantity = milli == null ? null : milli / 1000;
+      item.totalRemainingQuantity = milli == null || item.houseStockQuantity == null ? null
+        : (milli + Math.round(item.houseStockQuantity * 1000)) / 1000;
+    }
   }
 
   if (report.houseStock.status === "available") {
@@ -293,7 +312,7 @@ function stockMatrixItems(report: MorningBriefReport): StockMatrixItem[] {
           category: item.category,
           unit: item.unit,
           houseStockQuantity: null,
-          marketStockQuantity: 0,
+          marketStockQuantity: fruitDaily ? null : 0,
           totalRemainingQuantity: null,
         });
       }
@@ -370,8 +389,8 @@ function EmptyEvidenceCard({ title, status, note }: {
   </View>;
 }
 
-function DataFooter({ generatedText }: { generatedText: string }) {
-  return <View style={S.footer} fixed>
+function DataFooter({ generatedText, compact = false }: { generatedText: string; compact?: boolean }) {
+  return <View style={compact ? [S.footer, F.footer] : S.footer} fixed>
     <Text>สร้างเมื่อ {generatedText}</Text>
     <Text render={({ pageNumber, totalPages }) => `หน้า ${pageNumber}/${totalPages}`} />
   </View>;
@@ -453,12 +472,247 @@ function FinancialKpis({ label, financial, showTitle = true, compact = false, sh
   </View>;
 }
 
+const F = StyleSheet.create({
+  page: { fontSize: 13 },
+  coverPage: { paddingTop: 80 },
+  coverHeading: { position: "absolute", top: 22, left: 24, right: 24 },
+  title: { fontSize: 23, fontWeight: "bold", marginBottom: 3 },
+  note: { fontSize: 12, color: "#4B5563" },
+  hero: { backgroundColor: "#FFF8E5", borderColor: "#E8D49C", borderWidth: 1, borderRadius: 6,
+    paddingHorizontal: 14, paddingVertical: 8, marginBottom: 9 },
+  heroValue: { fontSize: 27, fontWeight: "bold", color: "#654518" },
+  cards: { flexDirection: "row", gap: 8, marginBottom: 12 },
+  card: { flex: 1, borderRadius: 5, paddingHorizontal: 10, paddingVertical: 7 },
+  cardLabel: { fontSize: 13, color: "#374151" },
+  cardValue: { fontSize: 17, fontWeight: "bold" },
+  sectionTitle: { fontSize: 16, fontWeight: "bold", marginBottom: 4 },
+  row: { flexDirection: "row" },
+  cell: { paddingHorizontal: 8, paddingVertical: 5, justifyContent: "center",
+    borderBottomWidth: 0.6, borderRightWidth: 0.6, borderColor: "#CBD5E1" },
+  firstCell: { borderLeftWidth: 0.6 },
+  headerCell: { borderTopWidth: 0.6 },
+  stockCell: { fontSize: 14, minHeight: 29 },
+  group: { backgroundColor: "#EEF2F6", fontWeight: "bold", paddingHorizontal: 8, paddingVertical: 4 },
+  footer: { fontSize: 11 },
+});
+
+const FRUIT_MARKET_COLUMNS = [
+  { width: "34%", color: "#F4F5F7", label: "ตลาด/ผู้ขาย" },
+  { width: "22%", color: "#E0EEFB", label: "เบิกไปขาย (บาท)" },
+  { width: "22%", color: "#FFF0BF", label: "ยอดขายยืนยัน (บาท)" },
+  { width: "22%", color: "#DDF1DE", label: "ชั่งคืนดี (บาท)" },
+];
+const FRUIT_STOCK_COLUMNS = [
+  { width: "46%", color: "#FAFBFC", label: "รายการผลไม้ / หน่วย" },
+  { width: "18%", color: "#FFF0C9", label: "บ้านเจ๊" },
+  { width: "18%", color: "#D9E7EC", label: "ในตลาด" },
+  { width: "18%", color: "#DCEBD5", label: "รวมคงเหลือ" },
+];
+
+function FruitTableRow({ columns, values, stock = false, total = false }: {
+  columns: typeof FRUIT_MARKET_COLUMNS;
+  values?: string[];
+  stock?: boolean;
+  total?: boolean;
+}) {
+  return <View style={F.row} wrap={false}>
+    {columns.map(({ width, color, label }, index) => <View key={label} style={[
+      F.cell, index === 0 ? F.firstCell : {}, values ? {} : F.headerCell, stock ? F.stockCell : {},
+      { width, backgroundColor: color },
+    ]}>
+      <Text style={[
+        index > 0 ? (values ? S.right : S.center) : {},
+        !values || total ? { fontWeight: "bold" } : {},
+      ]}><TableLabel>{values?.[index] ?? label}</TableLabel></Text>
+    </View>)}
+  </View>;
+}
+
+function FruitDailyDoc({ report, generatedText, previewLabel }: {
+  report: MorningBriefReport;
+  generatedText: string;
+  previewLabel?: string;
+}) {
+  const date = formatThaiDate(report.businessDate);
+  const hasProduce = report.produceReadiness?.transactionCount !== 0;
+  const financial = report.produceFinancial?.fruit ?? report.fruitFinancial;
+  const marketFinancial = new Map<string, MorningBriefFruitFinancialSummary["markets"][number]>();
+  for (const market of financial?.markets ?? []) {
+    const previous = marketFinancial.get(market.marketLabel);
+    marketFinancial.set(market.marketLabel, previous ? {
+      marketLabel: market.marketLabel,
+      verifiedCount: market.verifiedCount == null || previous.verifiedCount == null ? undefined : previous.verifiedCount + market.verifiedCount,
+      withdrawalValueSatang: previous.withdrawalValueSatang + market.withdrawalValueSatang,
+      salesValueSatang: previous.salesValueSatang + market.salesValueSatang,
+      goodReturnValueSatang: previous.goodReturnValueSatang + market.goodReturnValueSatang,
+      awaitingReturnCount: (previous.awaitingReturnCount ?? 0) + (market.awaitingReturnCount ?? 0),
+    } : market);
+  }
+  const readiness = new Map(report.produceReadiness?.markets.map((market) => [market.marketLabel, market]));
+  const salesMarkets = new Map(report.sales.markets?.map((market) => [market.marketLabel, market]));
+  const documents = new Map(report.fruitCoverage?.markets?.filter(m => m.fruit?.count).map(m => [m.market, m]));
+  const fruit = report.fruitCoverage?.fruit;
+  const hasSectionBreakdown = financial != null || report.produceFinancial != null;
+  const marketLabels = hasProduce
+    ? hasSectionBreakdown ? [...new Set([...marketFinancial.keys(), ...documents.keys()])] : [...new Set([...salesMarkets.keys(), ...readiness.keys()])]
+    : [];
+  const money = (value: number | null | undefined) => value == null ? "-" : bahtFromSatang(value);
+  const moneyWithUnit = (value: number | null | undefined) => value == null ? "-" : `${money(value)} บาท`;
+  // Older scoped reports may carry only the daily sales rollup.
+  const dailySales = financial?.salesValueSatang ?? (report.produceFinancial == null
+    && (report.sales.confirmedSalesSatang !== 0 || salesMarkets.size > 0) ? report.sales.confirmedSalesSatang : null);
+  const hasReturn = (label: string) => readiness.get(label)?.hasReturn
+    ?? ((marketFinancial.get(label)?.goodReturnValueSatang ?? 0) !== 0);
+  const hasAnyReturn = marketLabels.some(hasReturn);
+  const allReturnsComplete = marketLabels.length > 0 && marketLabels.every((label) =>
+    hasReturn(label) && (salesMarkets.get(label)?.awaitingReturnCount ?? 0) === 0
+    && (salesMarkets.get(label)?.incompleteReturnIssueCount ?? 0) === 0);
+  const hasVerified = [...marketFinancial.values()].some(market => market.verifiedCount == null
+    ? market.salesValueSatang !== 0 || hasReturn(market.marketLabel) : market.verifiedCount > 0);
+  const sales = hasProduce && (hasVerified || dailySales !== 0 || (!financial && hasAnyReturn)) ? dailySales : null;
+  const verifiedByMarket = new Map(marketLabels.map(label => {
+    const market = marketFinancial.get(label);
+    const summary = salesMarkets.get(label);
+    const complete = hasReturn(label) && !market?.awaitingReturnCount && !summary?.awaitingReturnCount
+      && !summary?.incompleteReturnIssueCount;
+    const verified = market?.verifiedCount == null ? complete : market.verifiedCount > 0;
+    const value = market?.salesValueSatang ?? (report.produceFinancial == null ? summary?.confirmedSalesSatang : null);
+    return [label, verified ? value : null] as const;
+  }));
+  const marketSubtotal = [...verifiedByMarket.values()].reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const cards = [
+    { label: "ยอดขายตามรายงาน", value: sales, color: "#FFF0BF" },
+    { label: fruit && hasProduce ? "เบิกผลไม้ตามเอกสาร" : "ยอดเบิกไปขาย", value: hasProduce ? fruit?.withdrawalSatang ?? financial?.withdrawalValueSatang : null, color: "#E0EEFB" },
+    { label: fruit && hasProduce ? "คืนดีผลไม้ตามเอกสาร" : "ยอดชั่งคืนดี", value: hasProduce && (report.fruitCoverage?.hasFruitReturn ?? (hasAnyReturn || financial?.goodReturnValueSatang))
+      ? fruit?.returnSatang ?? financial?.goodReturnValueSatang : null, color: "#DDF1DE" },
+    { label: "สต็อกบ้านเจ๊", value: financial?.houseStockValueSatang, color: "#FFE8C8" },
+  ];
+  const groups = new Map<string, StockMatrixItem[]>();
+  for (const item of stockMatrixItems(report, true)) {
+    const category = stockCategory(item);
+    if (category !== "ผลไม้" && !(category === "อื่นๆ" && item.category === "ผลไม้")) continue;
+    const unit = displayUnit(item.unit);
+    const group = groups.get(unit) ?? [];
+    group.push(item);
+    groups.set(unit, group);
+  }
+  const stockGroups = [...groups].sort(([a], [b]) => a.localeCompare(b, "th"));
+  const totalQuantity = (item: StockMatrixItem) => item.houseStockQuantity == null || item.marketStockQuantity == null
+    ? null : item.totalRemainingQuantity ?? (Math.round(item.houseStockQuantity * 1000) + Math.round(item.marketStockQuantity * 1000)) / 1000;
+
+  return <Document title={`Morning Brief ผลไม้ ${report.businessDate}`}>
+    <Page size="A4" orientation="landscape" style={[S.page, F.page, F.coverPage]}>
+      <View style={F.coverHeading}>
+        <Text style={F.title}>สรุปยอดขายประจำวัน (ผลไม้) - {date}</Text>
+        <Text style={F.note}>ข้อมูลวันที่ {thaiNumericDate(report.businessDate)} • พบ {marketLabels.length} ตลาด</Text>
+      </View>
+      <View fixed style={F.coverHeading} render={({ pageNumber }) => pageNumber > 1
+        ? <>
+          <Text style={F.sectionTitle}>สรุปยอดตามตลาด - {date}</Text>
+          <FruitTableRow columns={FRUIT_MARKET_COLUMNS} />
+        </> : null} />
+      <View wrap={false}>
+        {previewLabel ? <Text style={[F.note, { marginBottom: 4 }]}>{previewLabel}</Text> : null}
+        <View style={F.hero}>
+          <Text style={F.heroValue}>{moneyWithUnit(sales)}</Text>
+          <Text style={F.note}>{sales == null ? "ยังไม่มีข้อมูลสำหรับสรุปยอดขาย" : "ยอดขายผลไม้ที่ผ่านเกณฑ์ยืนยันของระบบ"}</Text>
+        </View>
+        <View style={F.cards}>
+          {cards.map(({ label, value, color }, index) => <View key={label} style={[F.card, { backgroundColor: color }]}>
+            <Text style={F.cardLabel}>{label}</Text>
+            <Text style={F.cardValue}>{moneyWithUnit(value)}</Text>
+            {index === 3 && hasProduce ? <Text style={F.note}>พร้อมขาย {moneyWithUnit(financial?.readyValueSatang)}</Text> : null}
+          </View>)}
+        </View>
+      </View>
+      {report.fruitCoverage?.fruit.count ? <Text style={F.note}>ผลไม้ตามเอกสาร (ยังไม่ยืนยันยอดขาย) • เบิก {money(report.fruitCoverage.fruit.withdrawalSatang)} บาท • คืนดี {report.fruitCoverage.hasFruitReturn === false ? "ยังไม่มีใบคืน" : moneyWithUnit(report.fruitCoverage.fruit.returnSatang)} • คืนเสีย {money(report.fruitCoverage.fruit.damageSatang)} บาท</Text> : null}
+      {financial && !allReturnsComplete && sales != null ? <Text style={F.note}>ยอดยืนยันรวมเฉพาะรายการที่ตรวจได้ บางตลาดยังมีรายการรอผล</Text> : null}
+      {sales != null && marketSubtotal !== sales ? <Text style={F.note}>ยอดยืนยันที่แจกแจงรายตลาดได้ {moneyWithUnit(marketSubtotal)} • ยอดหน้าแรก {moneyWithUnit(sales)} • ยังแจกแจงไม่ครบ</Text> : null}
+      {documentNetLine(report) ? <Text style={[F.note,{marginTop:4}]}>{documentNetLine(report)}</Text> : null}
+      {fruitCoverageNeedsReview(report)
+        ? <Text style={[F.note,{marginTop:4}]}>มีข้อมูลนอกยอดผลไม้หรือส่วนต่างที่ต้องตรวจ กรุณาดูหน้าตรวจข้อมูลท้ายรายงาน</Text> : null}
+      {marketLabels.length > 0 ? <>
+        <View wrap={false} minPresenceAhead={32}>
+          <Text style={F.sectionTitle}>สรุปยอดตามตลาด</Text>
+          <FruitTableRow columns={FRUIT_MARKET_COLUMNS} />
+        </View>
+        {marketLabels.map((label) => {
+          const market = marketFinancial.get(label);
+          const document = documents.get(label);
+          const evidence = readiness.get(label);
+          return <FruitTableRow key={label} columns={FRUIT_MARKET_COLUMNS} values={[
+            label,
+            money(evidence?.hasWithdrawal === false ? null : document?.fruit?.withdrawalSatang ?? market?.withdrawalValueSatang),
+            money(verifiedByMarket.get(label)),
+            money((document?.hasFruitReturn ?? hasReturn(label)) ? document?.fruit?.returnSatang ?? market?.goodReturnValueSatang : null),
+          ]} />;
+        })}
+        <FruitTableRow columns={FRUIT_MARKET_COLUMNS} total values={[
+          "รวมทุกตลาด",
+          money(fruit?.withdrawalSatang ?? financial?.withdrawalValueSatang),
+          money(sales),
+          money(report.fruitCoverage?.hasFruitReturn ? fruit?.returnSatang : allReturnsComplete ? financial?.goodReturnValueSatang : null),
+        ]} />
+      </> : null}
+      <DataFooter generatedText={generatedText} compact />
+    </Page>
+    {stockGroups.length > 0 ? <Page size="A4" orientation="landscape" style={[S.page, F.page, { paddingTop: 109 }]}>
+      <View fixed style={F.coverHeading}>
+        <Text style={F.title}>รายการผลไม้คงเหลือ - {date}</Text>
+        <Text style={[F.note, { marginBottom: 6 }]}>ในตลาดแสดงเฉพาะยอดชั่งคืนที่ยืนยันได้ • รวมเมื่อมีทั้งยอดบ้านเจ๊และยอดในตลาด • - หมายถึงไม่มีข้อมูล</Text>
+        <FruitTableRow columns={FRUIT_STOCK_COLUMNS} stock />
+      </View>
+      {stockGroups.map(([unit, items], groupIndex) => {
+        const start = stockGroups.slice(0, groupIndex).reduce((count, [, rows]) => count + rows.length, 0);
+        const sum = (getQuantity: (item: StockMatrixItem) => number | null) => {
+          const values = items.map(getQuantity);
+          return unit === displayUnit("") || values.some((value) => value == null) ? "-"
+            : qty(values.reduce<number>((total, value) => total + (value ?? 0), 0));
+        };
+        const subtotal = <FruitTableRow columns={FRUIT_STOCK_COLUMNS} stock total values={[
+          `รวม (${unit})`, sum((item) => item.houseStockQuantity), sum((item) => item.marketStockQuantity), sum(totalQuantity),
+        ]} />;
+        return <React.Fragment key={unit}>
+          {items.map((item, index) => <View key={index} wrap={false}>
+            {index === 0 ? <Text style={F.group}>หน่วย {unit}</Text> : null}
+            <FruitTableRow columns={FRUIT_STOCK_COLUMNS} stock values={[
+              `${start + index + 1}. ${item.originalProductName ?? item.productName} (${unit})`,
+              stockQuantity(item.houseStockQuantity), stockQuantity(item.marketStockQuantity), stockQuantity(totalQuantity(item)),
+            ]} />
+            {index === items.length - 1 ? subtotal : null}
+          </View>)}
+        </React.Fragment>;
+      })}
+      <DataFooter generatedText={generatedText} compact />
+    </Page> : null}
+    {fruitCoverageNeedsReview(report) || report.fruitCoverage?.markets?.length ? <Page size="A4" orientation="landscape" style={[S.page, F.page]} wrap>
+      <Text style={F.title}>ตรวจข้อมูลนอกยอดผลไม้ - {date}</Text>
+      {fruitCoverageLines(report).map((line,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{line}</Text>)}
+      {report.fruitCoverage?.unclassified?.count ? <Text style={F.note}>รอจัดหมวด {report.fruitCoverage.unclassified.count} รายการ • เบิก {money(report.fruitCoverage.unclassified.withdrawalSatang)} • คืนดี {money(report.fruitCoverage.unclassified.returnSatang)} • คืนเสีย {money(report.fruitCoverage.unclassified.damageSatang)} บาท</Text> : null}
+      {(report.fruitCoverage?.markets ?? []).map(market => <Text key={market.market} style={F.note}>{market.market} • ตามเอกสารทุกหมวด (ยังไม่ยืนยันยอดขาย) • เบิก {money(market.withdrawalSatang)} • คืนดี {market.hasReturn ? money(market.returnSatang) : "ยังไม่มีใบคืน"} • คืนเสียที่บันทึก {money(market.damageSatang)} บาท</Text>)}
+      {(report.fruitCoverage?.stockDifferences ?? []).map((item,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{item.name} ({item.unit}) ต้นทาง {qty(item.rawQuantity)} / รายงาน {stockQuantity(item.reportQuantity)}</Text>)}
+      {(report.fruitCoverage?.details ?? []).map((item,index)=><View key={index} wrap={false} style={{marginTop:8}}>
+        <Text style={F.note}>{item.market} - {item.name} ({item.unit}) - {PRODUCE_SECTION_LABEL[item.section]} - {item.count} รายการ</Text>
+        <Text style={S.explanationText}>เบิก {bahtFromSatang(item.withdrawalSatang)} บาท / คืน {bahtFromSatang(item.returnSatang)} บาท / คืนเสีย {bahtFromSatang(item.damageSatang)} บาท{item.unknown ? ` / ข้อมูลไม่ครบ ${item.unknown} รายการ` : ""}</Text>
+      </View>)}
+      {(report.fruitCoverage?.unassignedMarkets ?? []).map((item,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>รอตรวจตลาด {item.market} - {item.count} รายการ / เบิก {bahtFromSatang(item.withdrawalSatang)} บาท / คืน {bahtFromSatang(item.returnSatang)} บาท / คืนเสีย {bahtFromSatang(item.damageSatang)} บาท</Text>)}
+      {report.fruitCoverage && report.unassigned?.transactionCount ? <View wrap={false}>
+        <Text style={[S.explanationText,{marginTop:6}]}>ยังไม่จัดขอบเขต - ยอดตามหลักฐาน {bahtFromSatang(report.unassigned.confirmedSalesSatang)} บาท / รอตรวจ {bahtFromSatang(report.unassigned.pendingReviewSalesSatang)} บาท / คำนวณยอดขายไม่ได้ {report.unassigned.unavailableCount} รายการ</Text>
+        <Text style={S.explanationText}>โปรดตรวจตลาด ผู้ขาย รอบ และวันที่ก่อนจัดขอบเขต ห้ามบวกซ้ำในยอดผลไม้</Text>
+      </View> : morningBriefUnassignedLines(report).map((line,index)=><Text key={index} style={[S.explanationText,{marginTop:6}]}>{line}</Text>)}
+      <DataFooter generatedText={generatedText} compact />
+    </Page> : null}
+  </Document>;
+}
+
 export function MorningBriefA4Doc({ report, generatedAt, previewLabel }: { report: MorningBriefReport; generatedAt: Date; previewLabel?: string }) {
   const generatedText = new Intl.DateTimeFormat("th-TH", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone: "Asia/Bangkok",
   }).format(generatedAt);
+  if (report.reportScope === "fruit" && report.fruitRemittance) return <FruitRemittanceDoc data={report.fruitRemittance} date={report.businessDate} unknown={report.fruitCoverage?.unclassified} />;
+  if (report.reportScope === "fruit") return <FruitDailyDoc report={report} generatedText={generatedText} previewLabel={previewLabel} />;
   const financialBySection = report.produceFinancial ?? (report.fruitFinancial ? { fruit: report.fruitFinancial } : {});
   const financialSections = PRODUCE_SECTIONS.flatMap((section) => {
     const financial = financialBySection[section];
@@ -535,16 +789,18 @@ export function MorningBriefA4Doc({ report, generatedAt, previewLabel }: { repor
     return hasStock ? [{ category, items, financial, hasStock }] : [];
   });
 
-  const showDataQuality = true;
+  // Vegetable PDFs are operational summaries: keep review evidence in the report/JSON,
+  // but omit diagnostic prose from the printed document (17 Nov clean reference).
+  const showDataQuality = report.reportScope !== "vegetable";
   const hasQualityDetail = report.sales.pendingReviewSalesSatang !== 0 || report.sales.excludedFromSalesCount > 0
     || !report.sales.valueAuthoritative || salesBreakdownDiffers || Boolean(unclassified)
     || Boolean(report.produceReadiness?.markets.length);
-  const scopeLabel = report.reportScope === "fruit" ? "ผลไม้" : report.reportScope === "vegetable" ? "ผัก" : "";
+  const scopeLabel = report.reportScope === "vegetable" ? "ผัก" : "";
   return <Document title={`Morning Brief ${scopeLabel} ${report.businessDate}`}>
     {hasDailyActivity ? <><Page size="A4" orientation="landscape" style={S.page} wrap>
       <View style={S.header}>
         <Text style={S.summaryTitle}>สรุปยอดขายประจำวัน{scopeLabel ? ` (${scopeLabel})` : ""} - {formatThaiDate(report.businessDate)}</Text>
-        <Text style={S.subtitle}>Bot-summary | ข้อมูลวันที่ {thaiNumericDate(report.businessDate)} | {report.reportScope === "vegetable" ? "เฉพาะตลาดพาซิโอ้ผัก" : report.reportScope === "fruit" ? "ขอบเขตตลาดผลไม้" : "ภาพรวมยอดขายทุกหมวดและรายละเอียดตามตลาด"}</Text>
+        <Text style={S.subtitle}>Bot-summary | ข้อมูลวันที่ {thaiNumericDate(report.businessDate)} | {report.reportScope === "vegetable" ? "เฉพาะตลาดพาซิโอ้ผัก" : "ภาพรวมยอดขายทุกหมวดและรายละเอียดตามตลาด"}</Text>
       </View>
       <View style={S.dailyOverview} wrap={false}>
         <Text style={S.dailyOverviewTitle}>
@@ -555,10 +811,11 @@ export function MorningBriefA4Doc({ report, generatedAt, previewLabel }: { repor
         {report.reportScope !== "vegetable" && report.unassigned?.transactionCount ? <Text style={S.dailyOverviewWarning}>มีรายการยังไม่จัดขอบเขต {report.unassigned.transactionCount} รายการ • ดูหน้ารอตรวจ</Text> : null}
         {showDataQuality && report.sales.pendingReviewSalesSatang !== 0 ? <Text style={S.dailyOverviewDetails}>ยอดขายคำนวณได้ (รวมรอตรวจ) {bahtFromSatang(report.sales.totalSalesSatang)} บาท</Text> : null}
       </View>
+      {documentNetLine(report) ? <Text style={S.dailyOverviewDetails}>{documentNetLine(report)}</Text> : null}
       <FinancialKpis label="รวมทุกสินค้า" financial={combined} showDataQuality={showDataQuality} />
       <DataFooter generatedText={generatedText} />
     </Page>
-    {marketRows.length > 0 || hasQualityDetail ? <Page size="A4" orientation="landscape" style={[S.page, { paddingTop: marketRows.length ? 120 : 75 }]} wrap>
+    {marketRows.length > 0 || (showDataQuality && hasQualityDetail) ? <Page size="A4" orientation="landscape" style={[S.page, { paddingTop: marketRows.length ? 120 : 75 }]} wrap>
       <View fixed style={{ position: "absolute", top: 22, left: 24, right: 24 }}>
         <Text style={{ fontSize: 24, fontWeight: "bold", marginBottom: 6 }}>{marketRows.length ? "สรุปยอดตามตลาด" : "สถานะข้อมูล"} - {formatThaiDate(report.businessDate)}</Text>
         {marketRows.length ? <View style={S.tr}>

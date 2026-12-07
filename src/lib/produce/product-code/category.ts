@@ -5,12 +5,15 @@
  * (`dictionary.ts`, generated from `dictionary.csv`). This is a lookup, not an
  * allowlist — unknown products stay visible as ไม่จัดหมวด.
  *
- * Exact NFC match on the canonical dictionary name only. No substring, no
+ * Exact NFC dictionary lookup, optionally resolving a reviewed, unit-bound
+ * name first. No substring, no
  * "starts with", no durian-marker guessing, no fuzzy category from words.
  * Reviewed aliases (PRODUCT_ALIASES) may rewrite identity BEFORE this lookup;
  * this module does not invent aliases and does not mutate the displayed name.
  */
 
+import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
+import { reviewedMatchingSpellingForUnit } from "../approved-product-spellings";
 import { PRODUCT_CODE_ENTRIES, type ProductCodeEntry } from "./dictionary";
 
 export const UNCATEGORIZED_CATEGORY_ID = "uncategorized" as const;
@@ -154,14 +157,26 @@ export function dictionaryEntryFor(productName: string): ProductCodeEntry | null
   return BY_CANONICAL_NAME.get(key) ?? null;
 }
 
+/** Match the accepted bagged-pineapple name and bag unit without assigning a code. */
+export function isRecognizedBaggedPineapple(productName: string, unit?: string | null): boolean {
+  return productName.normalize("NFC").trim() === "สับปะรดถุง"
+    && normalizeUnitAlias(unit ?? "") === "ถุง";
+}
+
+/** Exact field name; keep this fruit independent of other orange varieties. */
+export function isRecognizedJukOrange(productName: string): boolean {
+  return productName.normalize("NFC").trim() === "ส้มจุก";
+}
+
 /**
  * Resolve a (already identity-normalized) product name to a report category.
  * Unknown / blank names return ไม่จัดหมวด. Never guesses.
  */
-export function dictionaryCategoryFor(productName: string): ReportCategoryId {
+export function dictionaryCategoryFor(productName: string, unit?: string | null): ReportCategoryId {
   const approved = approvedCategoryFor(productName);
   if (approved) return approved === "other" ? UNCATEGORIZED_CATEGORY_ID : approved;
-  const entry = dictionaryEntryFor(productName);
+  if (isRecognizedJukOrange(productName) || isRecognizedBaggedPineapple(productName, unit)) return "ม";
+  const entry = dictionaryEntryFor(reviewedMatchingSpellingForUnit(productName, unit) ?? productName);
   if (!entry) return UNCATEGORIZED_CATEGORY_ID;
   return isDictionaryCategoryId(entry.categoryCode) ? entry.categoryCode : UNCATEGORIZED_CATEGORY_ID;
 }

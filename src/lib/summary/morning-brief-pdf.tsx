@@ -55,7 +55,7 @@ export function buildMorningBriefReferenceData(
     businessDate: report.businessDate,
     generatedAt: generatedAt.toISOString(),
     pdf,
-    report: report.reportScope === "vegetable" ? { ...report, unassigned: undefined } : report,
+    report: report.reportScope === "vegetable" ? { ...report, unassigned: undefined, fruitCoverage: undefined } : report,
   };
 }
 

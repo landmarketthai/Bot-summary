@@ -744,3 +744,39 @@ describe("product spelling variants are preserved, never auto-merged", () => {
     });
   }
 });
+
+describe("bagged pineapple", () => {
+  it("recognizes the exact bag name while retaining a warning for a different unit", () => {
+    const result = bound(session([
+      item({ product_name: "สับปะรดถุง", unit: "ถุง" }),
+      item({ product_name: "สับปะรดถุง", unit: "ลูก" }),
+    ]));
+    expect(result.reconciliation).toEqual([
+      expect.objectContaining({ kind: "unknown_product_vocabulary", itemNumber: 2, productName: "สับปะรดถุง" }),
+    ]);
+  });
+
+  it("keeps missing and excess returns as separate reconciliation warnings", () => {
+    const returned = session([
+      item({ product_name: "สับปะรดถุง", quantity: 4, unit: "ถุง", transaction_type: "คืน" }),
+    ]);
+    const plain = bound(returned, master([{ product_name: "สับปะรด", unit: "ถุง", quantity: 3 }]));
+    expect(plain.reconciliation).toMatchObject([
+      { kind: "product_not_withdrawn", productName: "สับปะรดถุง" },
+    ]);
+    const bagged = bound(returned, master([{ product_name: "สับปะรดถุง", unit: "ถุง", quantity: 3 }]));
+    expect(bagged.reconciliation).toMatchObject([
+      { kind: "return_exceeds_withdrawal", productName: "สับปะรดถุง" },
+    ]);
+  });
+});
+
+describe("Juk orange exact identity", () => {
+  it("recognizes the recorded name and still requires its own withdrawal", () => {
+    expect(bound(session([item({ product_name: "ส้มจุก" })])).reconciliation).toEqual([]);
+    const returned = session([item({ product_name: "ส้มจุก", transaction_type: "คืน" })]);
+    expect(bound(returned, master([{ product_name: "ส้มจีน", quantity: 3 }])).reconciliation)
+      .toMatchObject([{ kind: "product_not_withdrawn", productName: "ส้มจุก" }]);
+    expect(bound(returned, master([{ product_name: "ส้มจุก", quantity: 3 }])).reconciliation).toEqual([]);
+  });
+});

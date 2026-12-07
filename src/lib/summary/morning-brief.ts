@@ -3,6 +3,7 @@ import { isSoldOutByAbsentReturn, satangToBahtText, type SalesReport, type Sales
 import type { SalesValueStatus } from "@/lib/sales/calculate";
 import { approvedCategoryFor, DICTIONARY_CATEGORY_NAME } from "@/lib/produce/product-code/category";
 import { PRODUCT_CODE_ENTRIES } from "@/lib/produce/product-code/dictionary";
+import { reviewedMatchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import type {
   PurchasePlanningReport,
@@ -44,12 +45,12 @@ export function morningBriefProductIdentity(productName: string, unit: string): 
   productName: string;
   category: string;
 } {
-  const canonical = canonicalProduceProductIdentity(productName, unit);
-  const section = produceSectionOf(canonical);
+  const canonical = reviewedMatchingSpellingForUnit(productName, unit) ?? canonicalProduceProductIdentity(productName, unit);
+  const section = produceSectionOf(canonical, unit);
   const approved = approvedCategoryFor(canonical);
   const category = approved
     ? DICTIONARY_CATEGORY_NAME[approved]
-    : CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical);
+    : CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical, unit);
   return {
     productName: canonical,
     // Special packs contain both fruit and vegetables; assign their explicit section.
@@ -249,6 +250,7 @@ export type MorningBriefReconciliation =
   | { status: "unavailable" };
 
 export interface MorningBriefFruitMarketSummary {
+  verifiedCount?: number;
   pendingReviewSalesSatang?: number;
   unavailableCount?: number;
   awaitingReturnCount?: number;
@@ -284,6 +286,11 @@ export type MorningBriefWhiteSheetStatus = "entered" | "missing" | "unavailable"
 export type MorningBriefScope = "fruit" | "vegetable";
 
 export interface MorningBriefReport {
+  /** Recorded document totals for assigned scope only, not sales confirmation. */
+  documentTotals?: ReturnType<typeof import("./fruit-coverage").documentTotals>;
+  /** Read-only raw source coverage for fruit-market reports. */
+  fruitRemittance?: import("./fruit-remittance").FruitRemittance;
+  fruitCoverage?: ReturnType<typeof import("./fruit-coverage").fruitCoverage>;
   /** Fruit/authorized combined context only; outside both assigned totals. */
   unassigned?: {
     transactionCount: number;
@@ -297,6 +304,7 @@ export interface MorningBriefReport {
   reportScope?: MorningBriefScope;
   /** Original calculator rows, including round identity and damage, without recomputing money. */
   salesDetails?: SalesIdentityRow[];
+  verifiedFruitReturns?: { name: string; unit: string; quantity: number }[];
   sourceTransactions?: { id: string | null; sessionId: string | null; accountabilityRoundId: string | null }[];
   readiness?: { status: "ready" | "not_ready"; reasons: string[] };
   businessDate: string;
@@ -311,7 +319,40 @@ export interface MorningBriefReport {
   reconciliation?: MorningBriefReconciliation;
 }
 
+export function documentNetLine(report:MorningBriefReport):string|null {
+  // Keep a fruit-only cover separate from outside/unassigned market evidence.
+  if(report.reportScope==="fruit" && (report.fruitCoverage?.outside.count || report.fruitCoverage?.unassigned.count))return null;
+  const total=report.documentTotals;
+  if(!total?.count)return null;
+  if(total.netSatang==null)return "ยอดตามเอกสารเบิก–คืน: ยังสรุปไม่ได้ (มูลค่าหรือประเภทไม่ครบ)";
+  return `ยอดตามเอกสารเบิก–คืน–คืนเสีย ${satangToBahtText(total.netSatang)} บาท (ไม่ใช่ยอดขายยืนยันแล้ว)`;
+}
 /** Review evidence appears once in Fruit/authorized combined context, outside assigned totals. */
+export function fruitCoverageNeedsReview(report: MorningBriefReport): boolean {
+  const c = report.fruitCoverage;
+  return Boolean(report.unassigned?.transactionCount || (c && (
+    c.outside.count || c.all.unknown || c.unassigned.count || c.withdrawalDeltaSatang || c.returnDeltaSatang
+    || c.stockDifferences.length || c.duplicateStockKeys || c.invalidStockRows
+  )));
+}
+
+export function fruitCoverageLines(report: MorningBriefReport): string[] {
+  const c = report.fruitCoverage;
+  if (report.reportScope !== "fruit" || !c || (!c.all.count && !c.unassigned.count)) return [];
+  const money = (s: number) => satangToBahtText(s);
+  const lines = [
+    `ตรวจยอดตามข้อมูลดิบ: ${c.all.count} รายการในตลาดผลไม้`,
+    `เบิกรวม ${money(c.all.withdrawalSatang)} บาท / ชั่งคืน ${money(c.all.returnSatang)} บาท / คืนเสีย ${money(c.all.damageSatang)} บาท`,
+  ];
+  if(c.outside.count) lines.push(`ไม่รวมในยอดเฉพาะผลไม้ ${c.outside.count} รายการ: เบิก ${money(c.outside.withdrawalSatang)} บาท / คืน ${money(c.outside.returnSatang)} บาท / คืนเสีย ${money(c.outside.damageSatang)} บาท (รายละเอียดท้าย PDF)`);
+  if(c.withdrawalDeltaSatang || c.returnDeltaSatang) lines.push(`ตรวจส่วนต่างยอดรายงานกับข้อมูลดิบ: เบิก ${money(c.withdrawalDeltaSatang)} บาท / คืน ${money(c.returnDeltaSatang)} บาท (รวมผลปัดเศษ)`);
+  if(c.unassigned.count) lines.push(`รอตรวจขอบเขตตลาด ${c.unassigned.count} รายการ (ไม่รวมยอดข้างต้น): เบิก ${money(c.unassigned.withdrawalSatang)} บาท / คืน ${money(c.unassigned.returnSatang)} บาท / คืนเสีย ${money(c.unassigned.damageSatang)} บาท`);
+  if(c.unassigned.unknown) lines.push(`ข้อมูลรอตรวจขอบเขตมี ${c.unassigned.unknown} รายการที่มูลค่าหรือประเภทไม่ครบ`);
+  if(c.stockDifferences.length || c.duplicateStockKeys || c.invalidStockRows) lines.push(`ตรวจยอดคงเหลือ: ต่างจากต้นทาง ${c.stockDifferences.length} รายการ / ชื่อหน่วยซ้ำ ${c.duplicateStockKeys} รายการ / ข้อมูลจำนวนไม่ครบ ${c.invalidStockRows} รายการ`);
+  if(c.all.unknown) lines.push(`พบ ${c.all.unknown} รายการที่มูลค่าหรือประเภทไม่ครบ ยอดดิบแสดงเฉพาะส่วนที่คำนวณได้`);
+  return lines;
+}
+
 export function morningBriefUnassignedLines(report: MorningBriefReport): string[] {
   const review = report.unassigned;
   if (report.reportScope === "vegetable" || !review?.transactionCount) return [];

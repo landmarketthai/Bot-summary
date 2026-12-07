@@ -391,3 +391,84 @@ describe("late LINE events are reconciled by event timestamp", () => {
     expect(items.map((item) => item.item_number)).toEqual([14, 15, 16, 17, 18]);
   });
 });
+
+it("finalizes the exact Rios spelling under fruit in the LINE receipt while keeping the original row", async () => {
+  const text = "คนขายจำลอง-วัดทุ่งลานนา ชั่งคืน 6/10/2569\n1.องุ่นไรออส37บาท\n2.4โล\nจบรายการชั่งคืน";
+  const db = new FinalizerDouble({
+    pending_session_ingest: [{
+      session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "event-1",
+      line_timestamp_ms: 1_000, raw_text: text,
+    }],
+    raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+    produce_transactions: [{
+      accountability_round_id: ROUND_ID, product_name: "องุ่นไร้ออส", unit: "โล",
+      quantity: 5, price_per_unit: 37, transaction_type: "เบิก",
+    }],
+    daily_summaries: [],
+    produce_entry_validation_reviews: [],
+  });
+  const result = await finalizePendingGeneration(db as never, snapshot(text), async () => ({}));
+  expect(result.status).toBe("finalized");
+  const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+  expect(call.args.p_items).toMatchObject([
+    { product_name: "องุ่นไรออส", quantity: 2.4, unit: "โล", price_per_unit: 37 },
+  ]);
+  const payload = String((call.args.p_session as Row).notification_payload);
+  expect(payload).toContain("🍉 ผลไม้\n1. องุ่นไรออส");
+  expect(payload).toContain("รวมคืน: 88.80 บาท");
+  expect(payload).not.toContain("ไม่จัดหมวด");
+  expect(payload).not.toContain("ระบบแก้ชื่อสินค้าอัตโนมัติ");
+  expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+});
+
+it("finalizes bagged pineapple under fruit while keeping its own name and money", async () => {
+  const text = ["คนขายจำลอง-วัดทุ่งลานนา เบิก 6/10/2569",
+    "1.สับปะรดถุง23บาท", "3ถุง", "จบรายการเบิก"].join("\n");
+  const db = new FinalizerDouble({
+    pending_session_ingest: [{
+      session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "event-1",
+      line_timestamp_ms: 1_000, raw_text: text,
+    }],
+    raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+    produce_transactions: [],
+    daily_summaries: [],
+    produce_entry_validation_reviews: [],
+  });
+  const result = await finalizePendingGeneration(db as never, snapshot(text), async () => ({}));
+  expect(result.status).toBe("finalized");
+  const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+  expect(call.args.p_items).toMatchObject([
+    { product_name: "สับปะรดถุง", quantity: 3, unit: "ถุง", price_per_unit: 23 },
+  ]);
+  const notification = String((call.args.p_session as Row).notification_payload);
+  expect(notification).toContain("🍉 ผลไม้\n1. สับปะรดถุง");
+  expect(notification).toContain("รวมเบิก: 69.00 บาท");
+  expect(notification).not.toContain("ไม่จัดหมวด");
+  expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+});
+
+it("finalizes Juk orange under fruit while retaining the recorded name and money", async () => {
+  const text = ["คนขายจำลอง-วัดทุ่งลานนา เบิก 6/10/2569",
+    "1.ส้มจุก41บาท", "3โล", "จบรายการเบิก"].join("\n");
+  const db = new FinalizerDouble({
+    pending_session_ingest: [{
+      session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "event-1",
+      line_timestamp_ms: 1_000, raw_text: text,
+    }],
+    raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+    produce_transactions: [],
+    daily_summaries: [],
+    produce_entry_validation_reviews: [],
+  });
+  const result = await finalizePendingGeneration(db as never, snapshot(text), async () => ({}));
+  expect(result.status).toBe("finalized");
+  const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+  expect(call.args.p_items).toMatchObject([
+    { product_name: "ส้มจุก", quantity: 3, unit: "โล", price_per_unit: 41 },
+  ]);
+  const notification = String((call.args.p_session as Row).notification_payload);
+  expect(notification).toContain("🍉 ผลไม้\n1. ส้มจุก");
+  expect(notification).toContain("รวมเบิก: 123.00 บาท");
+  expect(notification).not.toContain("ไม่จัดหมวด");
+  expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+});

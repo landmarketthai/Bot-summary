@@ -24,7 +24,7 @@
  * business disagrees.
  */
 
-import { approvedCategoryFor, dictionaryCategoryFor, type ApprovedCategoryCode } from "@/lib/produce/product-code/category";
+import { approvedCategoryFor, dictionaryCategoryFor, isRecognizedBaggedPineapple, type ApprovedCategoryCode } from "@/lib/produce/product-code/category";
 
 export type StockCategory = "ทุเรียน" | "ผลไม้" | "ผัก" | "ไม่จัดหมวด";
 
@@ -393,7 +393,7 @@ const STOCK_CATEGORY_BY_CODE: Record<ApprovedCategoryCode, StockCategory> = {
  * Resolve a canonical product name to its Stock category.
  * Unmapped products return UNCATEGORIZED — they stay in the report.
  */
-export function stockCategoryFor(canonicalProductName: string): StockCategory {
+export function stockCategoryFor(canonicalProductName: string, unit?: string | null): StockCategory {
   const name = canonicalProductName.normalize("NFC").trim();
   if (!name) return UNCATEGORIZED;
 
@@ -404,7 +404,7 @@ export function stockCategoryFor(canonicalProductName: string): StockCategory {
   const explicit = CATEGORY_BY_PRODUCT.get(name);
   if (explicit) return explicit;
 
-  if (dictionaryCategoryFor(name) === "ม") return "ผลไม้";
+  if (isRecognizedBaggedPineapple(name, unit) || dictionaryCategoryFor(name) === "ม") return "ผลไม้";
 
   if (name.includes(DURIAN_MARKER) && !DURIAN_MARKER_EXCLUSIONS.has(name)) {
     return "ทุเรียน";

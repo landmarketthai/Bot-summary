@@ -1314,9 +1314,9 @@ export async function loadSalesReport(
     sessionAudits: sessionAudits.filter((audit) => keep(audit.marketName)
       && (!options.marketFilter || !audit.marketName || options.marketFilter(audit.marketName))),
     roundMarketLabels: new Map(
-      [...(options.roundMarketLabels ?? []), ...roundStatuses
+      [...roundStatuses
         .filter((round) => round.marketLabel)
-        .map((round) => [round.accountabilityRoundId, round.marketLabel] as const)],
+        .map((round) => [round.accountabilityRoundId, round.marketLabel] as const), ...(options.roundMarketLabels ?? [])],
     ),
     incompleteReturnRounds: new Set([
       ...roundsWithIncompleteReturn(roundStatuses),

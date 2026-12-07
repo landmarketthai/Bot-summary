@@ -5,15 +5,18 @@ import {
   buildHouseStockReport,
   fetchAuthoritativeHouseStockItems,
 } from "@/lib/physical-inventory/house-stock-report";
-import { quantityTimesSatang, toMilliQuantity } from "@/lib/sales/calculate";
+import { quantityTimesSatang, salesRoundMarketKey, toMilliQuantity, type SalesIdentityRow } from "@/lib/sales/calculate";
 import { fetchSalesProduceRows, loadSalesReport, loadProduceFailureScan, type SalesMarketFilter } from "@/lib/sales/load";
+import { matchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
+import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
+import { normalizeProductName } from "./remaining-fruit";
 import { canonicalMarketLabel } from "@/lib/market";
 import { morningBriefMarket } from "./morning-brief-identity";
 import { isQaMarketLabel } from "@/lib/sales/qa-scopes";
 import { fetchReconciliationReport } from "@/lib/reconciliation-report-service";
 import { summarizeReconciliationReport } from "@/lib/reconciliation-report";
 import { baseTransactionType } from "@/lib/summary/transactions";
-import { exactLineTotalScaled, scaledToSatang } from "@/lib/produce/exact-line-total";
+import { exactLineTotalScaled, scaledToSatang, toScaledDecimal } from "@/lib/produce/exact-line-total";
 import { loadPurchasePlanningReport } from "@/lib/summary/purchase-planning-service";
 import {
   morningBriefProductIdentity,
@@ -29,6 +32,9 @@ import {
 } from "@/lib/summary/morning-brief";
 
 import { PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
+
+import { loadFruitRemittance } from "./fruit-remittance";
+import { fruitCoverage, documentTotals } from "./fruit-coverage";
 
 type Supabase = SupabaseClient<Database>;
 type HouseRow = Database["public"]["Tables"]["physical_inventory_items"]["Row"];
@@ -157,10 +163,11 @@ export function summarizeProduceFinancial(
   salesReport: Awaited<ReturnType<typeof loadSalesReport>>,
   houseStock: MorningBriefHouseStock,
   section: ProduceSection,
+  verified?: ReadonlyMap<SalesIdentityRow, number>,
 ) {
   const markets = salesReport.markets.flatMap((market) => {
     const sectionRows = market.rows.filter(
-      (row) => produceSectionOf(morningBriefProductIdentity(row.productName, row.unit).productName) === section,
+      (row) => produceSectionOf(verified ? row.productName : morningBriefProductIdentity(row.productName, row.unit).productName, row.unit) === section,
     );
     if (sectionRows.length === 0) return [];
 
@@ -178,7 +185,7 @@ export function summarizeProduceFinancial(
       goodReturnValueSatang += row.recordedGoodReturnSatang !== undefined
         ? row.recordedGoodReturnSatang ?? 0
         : priceSatang == null ? 0 : quantityTimesSatang(row.goodReturnQuantity, priceSatang) ?? 0;
-      salesValueSatang += row.expectedSalesSatang ?? 0;
+      salesValueSatang += (verified ? verified.get(row) : row.expectedSalesSatang) ?? 0;
       pendingReviewSalesSatang += row.pendingReviewSalesSatang ?? 0;
       if (row.valueStatus === "UNAVAILABLE") unavailableCount += 1;
       if (row.reasons.includes("missing_return_evidence")) awaitingReturnCount += 1;
@@ -186,6 +193,7 @@ export function summarizeProduceFinancial(
 
     return [{
       marketLabel: market.marketLabel,
+      verifiedCount: sectionRows.filter(row => row.expectedSalesSatang != null && (!verified || verified.has(row))).length,
       withdrawalValueSatang,
       salesValueSatang,
       pendingReviewSalesSatang,
@@ -200,7 +208,7 @@ export function summarizeProduceFinancial(
   const goodReturnValueSatang = markets.reduce((sum, market) => sum + market.goodReturnValueSatang, 0);
   const houseStockValueSatang = houseStock.status === "available"
     ? (houseStock.items ?? [])
-      .filter((item) => produceSectionOf(morningBriefProductIdentity(item.productName, item.unit).productName) === section)
+      .filter((item) => produceSectionOf(morningBriefProductIdentity(item.productName, item.unit).productName, item.unit) === section)
       .reduce((sum, item) => sum + item.valueSatang, 0)
     : null;
 
@@ -232,6 +240,90 @@ export function summarizeReadiness(rows: readonly Pick<Awaited<ReturnType<typeof
     markets.set(label, entry);
   }
   return { transactionCount, markets: [...markets.values()].sort((a,b) => a.marketLabel.localeCompare(b.marketLabel, "th")) };
+}
+
+type DocumentRows = Awaited<ReturnType<typeof fetchSalesProduceRows>>;
+
+function compatibleDocumentPrices(rows: DocumentRows) {
+  const rate = (doc: DocumentRows[number]) => {
+    const basis = doc.basis_quantity != null || doc.basis_price != null;
+    const price = toScaledDecimal(basis ? doc.basis_price : doc.price_per_unit, 2);
+    const quantity = toScaledDecimal(basis ? doc.basis_quantity : 1, 3);
+    if (price == null || price < 0 || quantity == null || quantity <= 0) return null;
+    if (basis && normalizeUnitAlias(doc.basis_unit ?? "") !== normalizeUnitAlias(doc.unit ?? "")) return null;
+    return { price, quantity };
+  };
+  const first = rows[0] && rate(rows[0]);
+  return !!first && rows.every(doc => {
+    const next = rate(doc);
+    return next != null && next.price * first.quantity === first.price * next.quantity;
+  });
+}
+
+/** For mixed unit prices, each return must be covered at its own recorded rate.
+ * Every price lot needs its own good-return record, including explicit zero.
+ * Basis-priced documents keep their existing single-rate gate. */
+function verifiedPriceLots(group: DocumentRows, expected: number): number | null {
+  if (compatibleDocumentPrices(group)) return expected;
+  const lots = new Map<number, { issued: bigint; returned: bigint; hasGoodReturn: boolean }>();
+  for (const doc of group) {
+    if (doc.basis_quantity != null || doc.basis_price != null || doc.price_per_unit == null) return null;
+    const kind = baseTransactionType(doc.transaction_type);
+    const qty = toScaledDecimal(doc.quantity, 3);
+    const price = toScaledDecimal(doc.price_per_unit, 2);
+    if (qty == null || qty < 0 || price == null || price < 0 || !kind) return null;
+    const rate = Number(price);
+    const lot = lots.get(rate) ?? { issued: BigInt(0), returned: BigInt(0), hasGoodReturn: false };
+    if (kind === "เบิก") lot.issued += qty;
+    else {
+      lot.returned += qty;
+      if (kind === "คืน") lot.hasGoodReturn = true;
+    }
+    lots.set(rate, lot);
+  }
+  let documented = BigInt(0);
+  for (const [rate, lot] of lots) {
+    if (!lot.hasGoodReturn || lot.issued === BigInt(0) || lot.returned > lot.issued) return null;
+    documented += (lot.issued - lot.returned) * BigInt(rate);
+  }
+  return lots.size > 0 && Number(scaledToSatang(documented)) === expected ? expected : null;
+}
+
+/** Confirm only calculator rows backed by matching issue and good-return documents. */
+function verifiedFruitRows(rows: DocumentRows, sales: SalesIdentityRow[]) {
+  const key = (round: string, product: string, unit: string) => JSON.stringify([round, product, normalizeUnitAlias(unit)]);
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    if (!row.accountability_round_id || !row.product_name || !row.unit) continue;
+    const name = matchingSpellingForUnit(row.product_name, row.unit) ?? normalizeProductName(row.product_name);
+    const id = key(salesRoundMarketKey(row.accountability_round_id), name, row.unit);
+    const group = groups.get(id) ?? [];
+    group.push(row);
+    groups.set(id, group);
+  }
+  const verified = new Map<SalesIdentityRow, number>();
+  for (const row of sales) {
+    if (row.expectedSalesSatang == null || row.soldQuantity == null || row.status !== "TRUSTED") continue;
+    const group = groups.get(key(row.marketKey, row.productName, row.unit));
+    if (!group?.length || new Set(group.map(doc => doc.market_name?.trim())).size !== 1) continue;
+    // A calculator aggregate may also include converted units or a broader legacy
+    // spelling. Require the strict evidence group to account for every quantity.
+    const quantities = new Map<string, bigint>();
+    for (const doc of group) {
+      const kind = baseTransactionType(doc.transaction_type);
+      const quantity = toScaledDecimal(doc.quantity, 3);
+      if (!kind || quantity == null || quantity < 0) { quantities.clear(); break; }
+      quantities.set(kind, (quantities.get(kind) ?? BigInt(0)) + quantity);
+    }
+    const complete = quantities.has("เบิก") && quantities.has("คืน")
+      && quantities.get("เบิก") === toScaledDecimal(row.withdrawnQuantity, 3)
+      && quantities.get("คืน") === toScaledDecimal(row.goodReturnQuantity, 3)
+      && (quantities.get("คืนเสีย") ?? BigInt(0)) === toScaledDecimal(row.damagedReturnQuantity, 3);
+    if (!complete) continue;
+    const amount = verifiedPriceLots(group, row.expectedSalesSatang);
+    if (amount != null) verified.set(row, amount);
+  }
+  return verified;
 }
 
 export async function loadMorningBriefReport(
@@ -328,13 +420,14 @@ export async function loadMorningBriefReport(
   }
   salesSummary.markets = [...markets.values()];
 
+  const verified = reportScope === "fruit" ? verifiedFruitRows(produceRows, sales.markets.flatMap(market => market.rows)) : undefined;
   const produceFinancial: NonNullable<MorningBriefReport["produceFinancial"]> = {};
   for (const section of PRODUCE_SECTIONS) {
-    const summary = summarizeProduceFinancial(sales, houseStock, section);
+    const summary = summarizeProduceFinancial(sales, houseStock, section, section === "fruit" ? verified : undefined);
     // A section with neither sales rows nor actual house stock has no page or heading.
     if (summary.markets.length > 0 || (summary.houseStockValueSatang ?? 0) !== 0
       || (houseStock.status === "available" && (houseStock.items ?? []).some((item) =>
-        item.quantity > 0 && produceSectionOf(morningBriefProductIdentity(item.productName, item.unit).productName) === section))) {
+        item.quantity > 0 && produceSectionOf(morningBriefProductIdentity(item.productName, item.unit).productName, item.unit) === section))) {
       produceFinancial[section] = summary;
     }
   }
@@ -351,10 +444,15 @@ export async function loadMorningBriefReport(
       sourceTransactions: produceRows.map((row) => ({ id: row.id, sessionId: row.session_id, accountabilityRoundId: row.accountability_round_id })),
     } : {}),
     businessDate,
+    ...(reportScope === "fruit" ? { fruitRemittance: await loadFruitRemittance(supabase,businessDate,produceRows,roundMarkets,unassignedRows.length,qaRoundIds) } : {}),
+    ...(verified ? { verifiedFruitReturns: [...verified.keys()].filter(row => produceSectionOf(row.productName, row.unit) === "fruit")
+      .map(row => ({ name: row.productName, unit: row.unit, quantity: row.goodReturnQuantity })) } : {}),
+    ...(reportScope ? { documentTotals: documentTotals(produceRows) } : {}),
     ...(unassigned ? { unassigned } : {}),
     purchasePlanning: summarizePurchasePlanning(purchasePlanning),
     sales: salesSummary,
     fruitFinancial: produceFinancial.fruit,
+    ...(reportScope === "fruit" ? { fruitCoverage: fruitCoverage(produceRows, produceFinancial, unassignedRows, summarizePurchasePlanning(purchasePlanning), roundMarkets) } : {}),
     produceFinancial,
     houseStock,
     whiteSheetStatus,
