@@ -13,7 +13,7 @@ import {
   resolveItemLineProductCode,
   unknownProductCodeError,
 } from "@/lib/produce/product-code/resolver";
-import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { canonicalProduceIntakeIdentity } from "@/lib/produce/product-vocabulary";
 import { RE } from "./regex";
 import { conversionFactor, isKnownUnit, normalizeUnitAlias, resolveUnitQuantity } from "./units";
 import type {
@@ -1108,7 +1108,7 @@ export class WeighSessionParser extends BaseParser {
         assertWeighSessionFinalizable(parsed);
         const persistedItems = parsed.items.map((item) => ({
           ...item,
-          product_name: canonicalProduceProductIdentity(item.product_name, item.unit),
+          product_name: canonicalProduceIntakeIdentity(item.product_name, item.unit),
         }));
         const persistedParsed = { ...parsed, items: persistedItems };
 

@@ -377,6 +377,15 @@ async function parseAndPersistItems(text: string, eventSuffix: string) {
   return { parsed, itemInserts };
 }
 
+it("stores the exact queen tomato shorthand as the ผ70 product on direct intake", async () => {
+  const text = ["คนขายจำลอง-ตลาดสมมติ เบิก 29/6/2569", "1.มะเขือราชินี31บาท", "3โล", "จบรายการเบิก"].join("\n");
+  const { parsed, itemInserts } = await parseAndPersistItems(text, "queen-tomato");
+  expect(parsed.items[0]?.product_name).toBe("มะเขือราชินี");
+  expect(itemInserts.flat()).toMatchObject([
+    { product_name: "มะเขือเทศราชินี", unit: "โล", quantity: 3, price_per_unit: 31 },
+  ]);
+});
+
 describe("edge cases", () => {
   it("parses and persists production item 14 น้อยหน่า between items 13 and 15", async () => {
     const result = parseWeighSession(PRODUCTION_ITEM_14_EXCERPT);

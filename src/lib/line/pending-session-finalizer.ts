@@ -31,7 +31,7 @@ import {
   weighSessionCompatibilityFingerprints,
 } from "@/lib/produce/business-fingerprint";
 import { supersedeReplacedPendingGenerations } from "@/lib/produce/pending-supersession";
-import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { canonicalProduceIntakeIdentity } from "@/lib/produce/product-vocabulary";
 import { productNameWarningText } from "@/lib/produce/product-name-warning";
 import { countCodePoints, LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS } from "@/lib/summary/line-chunking";
 import { excludeSensitiveNameIssues, getConfiguredSemanticNameAdvice, selectNameAdviceRequest } from "@/lib/produce/semantic-name-advice";
@@ -656,7 +656,7 @@ export async function finalizePendingGeneration(
 
   const productNameCorrections: Array<{ itemNumber: number; from: string; to: string }> = [];
   const persistedItems = parsed.items.map((item) => {
-    const canonicalName = canonicalProduceProductIdentity(item.product_name, item.unit);
+    const canonicalName = canonicalProduceIntakeIdentity(item.product_name, item.unit);
     if (canonicalName !== item.product_name) {
       productNameCorrections.push({
         itemNumber: item.item_number,

@@ -13,7 +13,7 @@ import type { PendingSession } from "./pending-session-service";
 import { parseWeighSession, getWeighSessionFinalizationErrors } from "@/lib/parsers/weigh-session/parser";
 import type { WeighSession } from "@/lib/parsers/weigh-session/types";
 import { validateProduceEntry, type RoundMasterRow } from "@/lib/produce/entry-validation";
-import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { approvedProductCode, canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import { exactLineTotalScaled, scaledToBaht } from "@/lib/produce/exact-line-total";
 
 const DATE = "2026-10-06";
@@ -471,4 +471,61 @@ it("finalizes Juk orange under fruit while retaining the recorded name and money
   expect(notification).toContain("รวมเบิก: 123.00 บาท");
   expect(notification).not.toContain("ไม่จัดหมวด");
   expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+});
+
+describe("queen tomato vocabulary in LINE intake", () => {
+  const short = "มะเขือราชินี";
+  const full = "มะเขือเทศราชินี";
+  const textFor = (name: string) =>
+    ["คนขายจำลอง-ตลาดสมมติ ชั่งคืน 6/10/2569", `1.${name} 29บาท`, "2โล", "จบรายการชั่งคืน"].join("\n");
+  const withdrawn = (name: string, unit = "โล"): RoundMasterRow =>
+    ({ product_name: name, unit, quantity: 4, price_per_unit: 29, transaction_type: "เบิก" });
+
+  it.each([short, full, "ผ70"])("finalizes %s under vegetables using the existing code and recorded money", async (name) => {
+    const text = textFor(name);
+    const db = new FinalizerDouble({
+      pending_session_ingest: [{
+        session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "event-queen",
+        line_timestamp_ms: 1000, raw_text: text,
+      }],
+      raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+      produce_transactions: [{ ...withdrawn(full), accountability_round_id: ROUND_ID }],
+      daily_summaries: [],
+      produce_entry_validation_reviews: [],
+    });
+    const result = await finalizePendingGeneration(db as never, snapshot(text), async () => ({}));
+    expect(result.status).toBe("finalized");
+    const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+    expect(call.args.p_items).toMatchObject([{ product_name: full, unit: "โล", quantity: 2, price_per_unit: 29 }]);
+    expect(approvedProductCode(full)).toBe("ผ70");
+    const receipt = String((call.args.p_session as Row).notification_payload);
+    expect(receipt).toContain(`🥬 ผัก\n1. ${full}`);
+    expect(receipt).toContain("รวมคืน: 58.00 บาท");
+    expect(receipt).not.toContain("ไม่จัดหมวด");
+    if (name === short) expect(receipt).toContain(`${short} → ${full}`);
+    expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+  });
+
+  it("matches the two exact spellings in either direction without changing the recorded unit", () => {
+    for (const [entered, master] of [[short, full], [full, short]]) {
+      const parsed = parseWeighSession(textFor(entered), DATE);
+      expect(parsed.items[0]?.product_name).toBe(entered);
+      expect(validate(parsed, [withdrawn(master)]).reconciliation).toEqual([]);
+    }
+    const wrongUnit = validate(parseWeighSession(textFor(short), DATE), [withdrawn(full, "ถุง")]);
+    expect(wrongUnit.reconciliation).toContainEqual(expect.objectContaining({ kind: "unit_not_withdrawn", unit: "โล" }));
+  });
+
+  it.each(["มะเขือเทศเล็ก", "มะเขือเทศใหญ่", "มะเขือเปราะ", "มะเขือราชินีพิเศษ"])(
+    "leaves %s distinct from ผ70",
+    (name) => {
+      const parsed = parseWeighSession(textFor(name), DATE);
+      const result = validate(parsed, [withdrawn(full)]);
+      expect(result.reconciliation).toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: name }));
+    },
+  );
+
+  it("leaves the old report read identity separate", () => {
+    expect(canonicalProduceProductIdentity(short, "โล")).toBe(short);
+  });
 });
