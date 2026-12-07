@@ -251,6 +251,21 @@ export function canonicalProduceProductIdentity(
 }
 
 /**
+ * Verified shorthand for new intake. Existing report reads keep their
+ * original identity rules, so the shorthand does not recalculate old records.
+ */
+export function canonicalProduceIntakeIdentity(
+  rawName: string,
+  rawUnit: string | null | undefined,
+): string {
+  const queenTomato = "มะเขือเทศราชินี";
+  if (mechanical(rawName) === "มะเขือราชินี" && CODE_BY_CANONICAL_NAME.get(queenTomato) === "ผ70") {
+    return queenTomato;
+  }
+  return canonicalProduceProductIdentity(rawName, rawUnit);
+}
+
+/**
  * Longest run of characters the two names share.
  *
  * This is the signal edit distance misses. เขียวมรกต is not two edits from
