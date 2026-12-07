@@ -446,16 +446,16 @@ describe.skipIf(!available)("Morning Brief V3 real PostgreSQL", () => {
         expect(renders).toBe(0); expect(calls).toHaveLength(0);
       } finally { await db.exec("ALTER FUNCTION synthetic_hidden_context(date,text) RENAME TO morning_brief_context;"); }
       expect((await GET(request())).status).toBe(500);
-      expect(await db.scalar("SELECT next_part FROM morning_brief_deliveries")).toBe("1");
+      expect(await db.scalar("SELECT next_part FROM morning_brief_deliveries")).toBe("0");
       failPdf = false;
       expect((await GET(request())).status).toBe(200);
       expect(await db.scalar("SELECT state FROM morning_brief_deliveries")).toBe("accepted");
-      expect(calls.map((call) => call.text)).toEqual(["synthetic text", "synthetic PDF", "synthetic PDF"]);
-      expect(calls[1].message).toMatchObject({ type: "flex" });
-      expect(calls[2]).toEqual(calls[1]);
+      expect(calls.map((call) => call.text)).toEqual(["synthetic PDF", "synthetic PDF"]);
+      expect(calls[0].message).toMatchObject({ type: "flex" });
+      expect(calls[1]).toEqual(calls[0]);
       expect(renders).toBe(1);
       await GET(request());
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(2);
     } finally {
       Date.now = originalNow;
       if (originalSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = originalSecret;
