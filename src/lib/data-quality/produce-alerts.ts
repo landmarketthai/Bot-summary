@@ -1,3 +1,4 @@
+import { reviewedFlowerReturn, reviewedPackReturns, type ReviewedReturnAdjustment } from "@/lib/produce/reviewed-vegetable-documents";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { APPROVED_PRODUCT_SPELLINGS, matchingSpellingForUnit, reviewedMatchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
@@ -47,7 +48,7 @@ export type ProduceAlert = {
   reasons: Reason[];
   suggestions: string[];
   lines: { id: string; quantity: number | string | null; kind: string | null;
-    valueSatang: number | null; moneyScope: MoneyScope; priceEvidence?: ReturnPriceEvidence }[];
+    valueSatang: number | null; moneyScope: MoneyScope; priceEvidence?: ReturnPriceEvidence; returnAdjustment?: ReviewedReturnAdjustment }[];
 };
 
 const textKey = (value: string | null) => value?.normalize("NFC").replace(/\s+/g, " ").trim() ?? "";
@@ -124,14 +125,23 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
   const withdrawalsByProduct = new Map<string, Rows>();
   const evidence = rows.filter(row => !qa.has(row.accountability_round_id ?? "")
     && !isQaMarketLabel(canonicalMarketLabel(row.market_name)));
+  const roundMarket = (round: string) => context.roundMarkets[round];
+  const packReturns = reviewedPackReturns(evidence, roundMarket);
+  const approvedReturn = reviewedFlowerReturn(evidence, date, roundMarket);
+  const matchingRow = (row: Rows[number]) => {
+    const match = row.id ? packReturns.get(row.id) : undefined;
+    return match ? { ...row, ...match } : row;
+  };
   const roundMarketKey = (row: Rows[number]) => {
     const round = row.accountability_round_id;
     const market = round && context.roundMarkets[round];
     const recorded = textKey(row.market_name);
     return market && recorded ? JSON.stringify([round, market, recorded]) : null;
   };
-  const itemKey = (row: Rows[number]) =>
-    JSON.stringify([identity(textKey(row.product_name), row.unit), normalizeUnitAlias(row.unit ?? "")]);
+  const itemKey = (row: Rows[number]) => {
+    const match = matchingRow(row);
+    return JSON.stringify([identity(textKey(match.product_name), match.unit), normalizeUnitAlias(match.unit ?? "")]);
+  };
 
   const cohortKey = (marketKey: string, row: Rows[number]) => JSON.stringify([marketKey, itemKey(row)]);
   const productKey = (marketKey: string, canonical: string) => JSON.stringify([marketKey, canonical]);
@@ -157,7 +167,8 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     if (!row.id) continue;
     const original = row.product_name;
     const name = textKey(original);
-    const canonical = identity(name, row.unit);
+    const comparison = matchingRow(row);
+    const canonical = identity(textKey(comparison.product_name), comparison.unit);
     const categoryUnknown = produceSectionOf(canonical, row.unit) === "other" && !codeTableCategory(canonical);
     const approved = APPROVED_PRODUCT_SPELLINGS.find(entry => entry.alias === name);
     const unitMismatch = !!approved && !matchingSpellingForUnit(name, row.unit);
@@ -170,13 +181,15 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     if (categoryUnknown) reasons.push("category");
     if (unitMismatch || suggestions.length) reasons.push("spelling");
     if (unmatched) reasons.push("unmatched_return");
-    const unit = normalizeUnitAlias(row.unit ?? "");
+    const returnAdjustment = approvedReturn?.rowId === row.id ? approvedReturn.adjustment : undefined;
+    if (returnAdjustment) reasons.push("return_above_issue");
+    const unit = normalizeUnitAlias(comparison.unit ?? "");
     // Use the Rios identity already on main. Draft-only alias families do
     // not participate in these read-side checks.
     const reviewedRios = unit === "โล" && canonical === "องุ่นไร้ออส";
     const bagUnit = unit === "ถุง";
     const genericPineappleInBagUnit = bagUnit && (canonical === "สับปะรด" || name === "ส้บปะรด");
-    if (roundKey && (reviewedRios ||
+    if (roundKey && (reviewedRios || comparison !== row ||
       (bagUnit && (genericPineappleInBagUnit || canonical === "สับปะรดถุง")))) {
       const id = cohortKey(roundKey, row);
       const cohort = cohorts.get(id) ?? [];
@@ -210,11 +223,11 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
       : !market ? "outside_scope" : market === "พาซิโอ้ผัก" ? "vegetable_documents" : "fruit_documents";
     group.reasons = [...new Set([...group.reasons, ...reasons])];
     const priceEvidence = (kind === "คืน" || kind === "คืนเสีย") && groupProduceReviewReasons(reasons).documents.length > 0
-      ? returnPriceEvidence(row, canonical, roundKey, roundKey ? withdrawalsByProduct.get(productKey(roundKey, canonical)) ?? [] : [])
+      ? returnPriceEvidence(comparison, canonical, roundKey, roundKey ? withdrawalsByProduct.get(productKey(roundKey, canonical)) ?? [] : [])
       : undefined;
     group.lines.push({ id: row.id, quantity: row.quantity, kind,
       valueSatang: scaled == null ? null : Number(scaledToSatang(scaled)), moneyScope,
-      ...(priceEvidence ? { priceEvidence } : {}) });
+      ...(priceEvidence ? { priceEvidence } : {}), ...(returnAdjustment ? { returnAdjustment } : {}) });
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) =>

@@ -26,6 +26,12 @@ export function produceAlertMarkdown(alerts: ProduceAlert[], date: string) {
         unit: alert.unit,
         recorded_value_baht: line.valueSatang == null ? null : (line.valueSatang / 100).toFixed(2),
         document_coverage: line.moneyScope,
+        ...(line.returnAdjustment ? { reconciliation_return_adjustment: {
+          unit: line.returnAdjustment.unit,
+          applied_quantity: line.returnAdjustment.appliedQuantity,
+          excluded_quantity: line.returnAdjustment.excludedQuantity,
+          excluded_value_baht: (line.returnAdjustment.excludedSatang / 100).toFixed(2),
+        } } : {}),
         ...(line.priceEvidence ? { price_evidence: {
           status: line.priceEvidence.status,
           unit: line.priceEvidence.unit,

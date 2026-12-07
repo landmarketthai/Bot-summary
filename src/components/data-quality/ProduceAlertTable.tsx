@@ -93,6 +93,11 @@ export function ProduceAlertTable({ alerts, date }: { alerts: ProduceAlert[]; da
                           {line.kind || "ไม่ทราบประเภท"} {line.quantity ?? "—"} {alert.unit || "ไม่ระบุหน่วย"}
                           {" · "}{line.valueSatang == null ? "—" : (line.valueSatang / 100).toFixed(2) + " บาท"}
                           <br /><span className="text-slate-600">{moneyLabels[line.moneyScope]}</span>
+                          {line.returnAdjustment && (
+                            <p>ใช้กระทบยอด {line.returnAdjustment.appliedQuantity} {line.returnAdjustment.unit}
+                              {" · "}แยกส่วนเกิน {line.returnAdjustment.excludedQuantity} {line.returnAdjustment.unit}
+                              {" · "}{(line.returnAdjustment.excludedSatang / 100).toFixed(2)} บาท</p>
+                          )}
                           {line.priceEvidence && (
                             <div className="mt-1 text-slate-700">
                               <p>{RETURN_PRICE_EVIDENCE_LABELS[line.priceEvidence.status]}</p>
