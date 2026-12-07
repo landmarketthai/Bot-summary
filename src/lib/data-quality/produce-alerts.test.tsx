@@ -322,6 +322,48 @@ describe("authenticated produce alerts", () => {
     }
   });
 
+  test("reviewed sets pair without hiding price mismatches, and an approved excess keeps the raw line", async () => {
+    const vegetable = { market_name: "พาซิโอ้ผัก", accountability_round_id: "round-b" };
+    const records = [
+      row("curry-issue", "ชุดแกงเปราะ", { ...vegetable, unit: "ชุด", price_per_unit: 31 }),
+      row("curry-return", "แกงเปอะ", { ...vegetable, unit: "แพค", price_per_unit: 31, transaction_type: "คืน" }),
+      row("soup-issue", "ชุดเครื่องต้มจึด", { ...vegetable, unit: "ชุด", price_per_unit: 23 }),
+      row("soup-return", "เครื่องต้มจึด", { ...vegetable, unit: "แพค", price_per_unit: 27, transaction_type: "คืน" }),
+      row("flower-issue", "ดอกผักปลัง", { ...vegetable, quantity: 2.3, price_per_unit: 50 }),
+      row("flower-return", "ดอกผักปลัง", { ...vegetable, quantity: 2.9, price_per_unit: 50, transaction_type: "คืน" }),
+    ];
+    db.seed("produce_transactions", records);
+    const envName = "REVIEWED_VEGETABLE_RETURN_ADJUSTMENT";
+    const saved = process.env[envName];
+    process.env[envName] = JSON.stringify({
+      businessDate: DATE, roundId: "round-b", withdrawalQuantity: "2.3", returnQuantity: "2.9", unitPrice: "50",
+    });
+    try {
+      const view = await page(props);
+      const table = panel(view)!;
+      const curry = table.props.alerts.find(group => group.originalName === "แกงเปอะ");
+      expect(curry?.reasons ?? []).not.toContain("unmatched_return");
+      const soup = table.props.alerts.find(group => group.originalName === "เครื่องต้มจึด");
+      expect(soup?.reasons).toContain("return_price_mismatch");
+      expect(soup?.reasons).not.toContain("unmatched_return");
+      expect(soup).toMatchObject({ originalName: "เครื่องต้มจึด", unit: "แพค", lines: [
+        { valueSatang: 8100, priceEvidence: { status: "price_differs", unit: "ชุด", returnUnitPrice: "27.00", withdrawalUnitPrices: ["23.00"] } },
+      ] });
+      const flower = table.props.alerts.find(group => group.lines.some(line => line.id === "flower-return"));
+      expect(flower?.reasons).toContain("return_above_issue");
+      expect(flower?.lines.find(line => line.id === "flower-return")).toMatchObject({ quantity: 2.9, valueSatang: 14500,
+        returnAdjustment: { appliedQuantity: 2.3, excludedQuantity: 0.6, excludedSatang: 3000 } });
+      expect(renderToStaticMarkup(table)).toContain("แยกส่วนเกิน 0.6 โล");
+      const md = exportButton(view)!.props.markdown;
+      expect(md).toContain('"excluded_value_baht": "30.00"');
+      expect(md).toContain('"recorded_value_baht": "145.00"');
+      expect(db.rows("produce_transactions")).toEqual(records);
+    } finally {
+      db = fixture();
+      if (saved === undefined) delete process.env[envName]; else process.env[envName] = saved;
+    }
+  });
+
   test("the dashboard uses the current catalog and only the approved bag unit", async () => {
     db.seed("produce_transactions", [
       row("juk", "ส้มจุก"),
