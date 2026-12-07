@@ -130,7 +130,10 @@ describe("authenticated produce alerts", () => {
         round_in_file: expect.stringMatching(/^รอบ [0-9]+$/),
         review_areas: ["classification", "documents"],
         reasons: expect.arrayContaining(["category"]), advisory_spelling_suggestions: [],
-        lines: [{ kind: "คืน", quantity: 0, unit: "โล", recorded_value_baht: "0.00", document_coverage: "fruit_documents" }],
+        lines: [{
+          kind: "คืน", quantity: 0, unit: "โล", recorded_value_baht: "0.00", document_coverage: "fruit_documents",
+          price_evidence: { status: "no_comparable_withdrawal", unit: "โล", withdrawal_unit_prices_baht: [], return_unit_price_baht: "10.00" },
+        }],
       });
       expect(data.groups).toContainEqual(expect.objectContaining({
         recorded_name: "ตัวอย่างสวนทดสอบ", market: "ราชพฤกษ์",
@@ -241,6 +244,79 @@ describe("authenticated produce alerts", () => {
       expect(markdown).toContain('"recorded_name": "สับปะรด"');
       expect(markdown).toContain('"recorded_name": "สับปะรดถุง"');
       expect(markdown.match(/"recorded_value_baht": "75.00"/g)).toHaveLength(2);
+    } finally {
+      db = fixture();
+    }
+  });
+
+  test("the page and Markdown show all same-unit withdrawal prices and preserve amounts and badges", async () => {
+    const source = [
+      row("lot-1", "องุ่นไรออส", { price_per_unit: 18 }),
+      row("lot-2", "องุ่นไร้ออส", { unit: "กก.", price_per_unit: 27 }),
+      row("lot-3", "องุ่นไร้ออส", { price_per_unit: 18 }),
+      row("return", "องุ่นไร้ออส", { transaction_type: "คืน", price_per_unit: 36, quantity: 2 }),
+      row("other-unit", "องุ่นไร้ออส", { unit: "ขีด", price_per_unit: 36 }),
+      row("other-variety", "องุ่นไร้แดง", { price_per_unit: 36 }),
+      row("other-market", "องุ่นไร้ออส", { market_name: "ตลาดสมมติอื่น", price_per_unit: 36 }),
+      row("other-round", "องุ่นไร้ออส", { accountability_round_id: "round-c", price_per_unit: 36 }),
+      row("other-day", "องุ่นไร้ออส", { transaction_date: "2026-10-19", price_per_unit: 36 }),
+    ];
+    db.seed("produce_transactions", source);
+    try {
+      const view = await page(props);
+      const table = panel(view)!;
+      const html = renderToStaticMarkup(table);
+      const alert = table.props.alerts.find(group => group.lines.some(line => line.id === "return"));
+      expect(alert?.reasons).toEqual(["return_price_mismatch"]);
+      expect(alert?.lines).toMatchObject([{ valueSatang: 7200, moneyScope: "fruit_documents",
+        priceEvidence: { status: "price_differs", unit: "โล", withdrawalUnitPrices: ["18.00", "27.00"], returnUnitPrice: "36.00" } }]);
+      expect(html).toContain("มีใบเบิกที่เทียบได้ แต่ไม่พบราคาคืนในใบเบิกของรอบ");
+      expect(html).toContain("ราคาเบิก 18.00, 27.00 บาท/โล");
+      expect(html).toContain("ราคาคืน 36.00 บาท/โล");
+      const data = JSON.parse(exportButton(view)!.props.markdown.split("```")[1]!.slice(4));
+      expect(data.groups).toContainEqual(expect.objectContaining({
+        recorded_name: "องุ่นไร้ออส", review_areas: ["documents"], reasons: ["return_price_mismatch"],
+        lines: [{ kind: "คืน", quantity: 2, unit: "โล", recorded_value_baht: "72.00", document_coverage: "fruit_documents",
+          price_evidence: { status: "price_differs", unit: "โล", withdrawal_unit_prices_baht: ["18.00", "27.00"], return_unit_price_baht: "36.00" } }],
+      }));
+      expect(db.rows("produce_transactions")).toEqual(source);
+    } finally {
+      db = fixture();
+    }
+  });
+
+  test("separates a missing withdrawal, incompatible unit and missing recorded return price", async () => {
+    db.seed("produce_transactions", [
+      row("other-product", "แอปเปิ้ลเขียว", { unit: "ลูก", price_per_unit: 13 }),
+      row("absent-issue", "แอปเปิ้ล", { unit: "ลูก", price_per_unit: 13, transaction_type: "คืน" }),
+      row("other-unit", "น้อยหน่า", { unit: "ลูก", price_per_unit: 13 }),
+      row("different-unit", "น้อยหน่า", { unit: "โล", price_per_unit: 13, transaction_type: "คืน" }),
+      row("matching-issue", "องุ่นไร้ออส", { price_per_unit: 19, quantity: 1 }),
+      row("unknown-return-price", "องุ่นไร้ออส", { price_per_unit: null, quantity: 2, transaction_type: "คืน" }),
+      row("known-return-price", "องุ่นไร้ออส", { price_per_unit: 19, quantity: 2, transaction_type: "คืน" }),
+    ]);
+    try {
+      const view = await page(props);
+      const table = panel(view)!;
+      const lines = Object.fromEntries(table.props.alerts.flatMap(alert => alert.lines.map(line => [line.id, line])));
+      expect(lines["absent-issue"]?.priceEvidence).toEqual({
+        status: "no_comparable_withdrawal", unit: "ลูก", withdrawalUnitPrices: [], returnUnitPrice: "13.00",
+      });
+      expect(lines["different-unit"]?.priceEvidence).toEqual({
+        status: "incompatible_unit", unit: "โล", withdrawalUnitPrices: [], returnUnitPrice: "13.00",
+      });
+      expect(lines["unknown-return-price"]?.priceEvidence).toEqual({
+        status: "return_price_unavailable", unit: "โล", withdrawalUnitPrices: ["19.00"], returnUnitPrice: null,
+      });
+      expect(lines["known-return-price"]?.priceEvidence).toEqual({
+        status: "price_matches", unit: "โล", withdrawalUnitPrices: ["19.00"], returnUnitPrice: "19.00",
+      });
+      expect(lines["unknown-return-price"]?.valueSatang).toBeNull();
+      const html = renderToStaticMarkup(table);
+      expect(html).toContain("ไม่พบใบเบิกที่เทียบได้ในตลาดและรอบนี้");
+      expect(html).toContain("เทียบราคาไม่ได้ เพราะหน่วยต่างกันหรือไม่ระบุหน่วย");
+      expect(html).toContain("มีใบเบิกที่เทียบได้ แต่ราคาคืนต่อหน่วยไม่พร้อมให้เทียบ");
+      expect(html).not.toContain("มีใบเบิกที่เทียบได้ แต่ไม่พบราคาคืนในใบเบิกของรอบ");
     } finally {
       db = fixture();
     }

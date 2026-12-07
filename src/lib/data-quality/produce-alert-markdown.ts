@@ -1,5 +1,5 @@
 import { isStrictBusinessDate } from "@/lib/sales/cron";
-import type { ProduceAlert } from "./produce-alerts";
+import { RETURN_PRICE_EVIDENCE_LABELS, type ProduceAlert } from "./produce-alerts";
 import { groupProduceReviewReasons, PRODUCE_REVIEW_AREAS, PRODUCE_REVIEW_AREA_LABELS } from "./produce-review-areas";
 
 export function produceAlertMarkdown(alerts: ProduceAlert[], date: string) {
@@ -26,6 +26,12 @@ export function produceAlertMarkdown(alerts: ProduceAlert[], date: string) {
         unit: alert.unit,
         recorded_value_baht: line.valueSatang == null ? null : (line.valueSatang / 100).toFixed(2),
         document_coverage: line.moneyScope,
+        ...(line.priceEvidence ? { price_evidence: {
+          status: line.priceEvidence.status,
+          unit: line.priceEvidence.unit,
+          withdrawal_unit_prices_baht: line.priceEvidence.withdrawalUnitPrices,
+          return_unit_price_baht: line.priceEvidence.returnUnitPrice,
+        } } : {}),
       })),
     };
   });
@@ -61,6 +67,7 @@ export function produceAlertMarkdown(alerts: ProduceAlert[], date: string) {
       "- `return_above_issue` จำนวนคืนรวมสูงกว่าที่เบิก",
       "- `pineapple_form_review` สับปะรดหน่วยถุงยังไม่พบชื่อเดียวกันในเอกสารอีกฝั่ง",
       "- `return_price_mismatch` ราคาต่อหน่วยฝั่งคืนไม่พบในใบเบิกของรอบ",
+      ...Object.entries(RETURN_PRICE_EVIDENCE_LABELS).map(([code, label]) => `- \`${code}\` ${label}`),
       "- `fruit_documents` อยู่ในยอดเอกสารตลาดผลไม้",
       "- `vegetable_documents` อยู่ในยอดเอกสารตลาดผัก",
       "- `outside_scope` อยู่นอกยอดตามตลาด เพราะยังระบุตลาดไม่ได้",

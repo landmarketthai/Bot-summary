@@ -12,12 +12,30 @@ import { morningBriefMarket } from "@/lib/summary/morning-brief-identity";
 import { codeTableCategory, produceSectionOf } from "@/lib/summary/produce-section";
 import { normalizeProductName } from "@/lib/summary/remaining-fruit";
 import { baseTransactionType } from "@/lib/summary/transactions";
+import { groupProduceReviewReasons } from "./produce-review-areas";
 
 type Context = { roundMarkets: Record<string, string | null>; qaRoundIds: string[] };
 type Reason = "category" | "spelling" | "unmatched_return" | "unmatched_withdrawal"
   | "return_above_issue" | "return_price_mismatch" | "pineapple_form_review";
 type MoneyScope = "fruit_documents" | "vegetable_documents" | "outside_scope" | "missing_value";
 type Rows = Awaited<ReturnType<typeof fetchSalesProduceRows>>;
+export const RETURN_PRICE_EVIDENCE_LABELS = {
+  price_matches: "พบราคาคืนในใบเบิกของรอบ",
+  price_differs: "มีใบเบิกที่เทียบได้ แต่ไม่พบราคาคืนในใบเบิกของรอบ",
+  no_comparable_withdrawal: "ไม่พบใบเบิกที่เทียบได้ในตลาดและรอบนี้",
+  incompatible_unit: "เทียบราคาไม่ได้ เพราะหน่วยต่างกันหรือไม่ระบุหน่วย",
+  return_price_unavailable: "มีใบเบิกที่เทียบได้ แต่ราคาคืนต่อหน่วยไม่พร้อมให้เทียบ",
+  withdrawal_prices_incomplete: "เทียบราคาไม่ได้ เพราะราคาต่อหน่วยในใบเบิกไม่ครบ",
+  unknown_scope: "เทียบราคาไม่ได้ เพราะระบุสินค้าหรือตลาดและรอบไม่ได้",
+} as const;
+
+type ReturnPriceEvidence = {
+  status: keyof typeof RETURN_PRICE_EVIDENCE_LABELS;
+  unit: string | null;
+  withdrawalUnitPrices: string[];
+  returnUnitPrice: string | null;
+};
+
 export type ProduceAlert = {
   key: string;
   date: string;
@@ -29,12 +47,45 @@ export type ProduceAlert = {
   reasons: Reason[];
   suggestions: string[];
   lines: { id: string; quantity: number | string | null; kind: string | null;
-    valueSatang: number | null; moneyScope: MoneyScope }[];
+    valueSatang: number | null; moneyScope: MoneyScope; priceEvidence?: ReturnPriceEvidence }[];
 };
 
 const textKey = (value: string | null) => value?.normalize("NFC").replace(/\s+/g, " ").trim() ?? "";
 const identity = (name: string, unit: string | null) =>
   matchingSpellingForUnit(name, unit) ?? normalizeProductName(name);
+
+// A price with a separate basis cannot establish a comparable per-unit rate.
+const recordedUnitPrice = (row: Rows[number]) =>
+  row.basis_quantity == null && row.basis_price == null ? toScaledDecimal(row.price_per_unit, 2) : null;
+
+function returnPriceEvidence(
+  row: Rows[number], canonical: string, roundKey: string | null, sameProductWithdrawals: Rows,
+): ReturnPriceEvidence {
+  const unit = normalizeUnitAlias(row.unit ?? "");
+  const returned = recordedUnitPrice(row);
+  const format = (price: bigint) => (Number(price) / 100).toFixed(2);
+  const comparable = roundKey && canonical && unit
+    ? sameProductWithdrawals.filter(issue => normalizeUnitAlias(issue.unit ?? "") === unit)
+    : [];
+  const issuePrices = [...new Set(comparable.map(recordedUnitPrice))];
+  const pricedIssues = issuePrices.filter((price): price is bigint => price != null && price >= BigInt(0));
+  const returnPrice = returned != null && returned >= BigInt(0) ? returned : null;
+
+  let status: ReturnPriceEvidence["status"];
+  if (!roundKey || !canonical) status = "unknown_scope";
+  else if (!unit || (!comparable.length && sameProductWithdrawals.length)) status = "incompatible_unit";
+  else if (!comparable.length) status = "no_comparable_withdrawal";
+  else if (returnPrice != null && pricedIssues.includes(returnPrice)) status = "price_matches";
+  else if (returnPrice == null) status = "return_price_unavailable";
+  else if (pricedIssues.length !== issuePrices.length) status = "withdrawal_prices_incomplete";
+  else status = "price_differs";
+
+  return {
+    status, unit: unit || null,
+    withdrawalUnitPrices: pricedIssues.sort((a, b) => a < b ? -1 : a > b ? 1 : 0).map(format),
+    returnUnitPrice: returnPrice == null ? null : format(returnPrice),
+  };
+}
 
 function documentIssues(rows: Rows): Reason[] {
   const issues: Reason[] = [];
@@ -57,11 +108,9 @@ function documentIssues(rows: Rows): Reason[] {
   }
   // Compare recorded per-unit prices only. Basis-priced rows remain subject
   // to the report's existing evidence checks.
-  const plainPrice = (row: Rows[number]) =>
-    row.basis_quantity == null && row.basis_price == null ? toScaledDecimal(row.price_per_unit, 2) : null;
-  const issuePrices = new Set(withdrawals.map(plainPrice));
+  const issuePrices = new Set(withdrawals.map(recordedUnitPrice));
   if (!issuePrices.has(null) && returns.some(row => {
-    const price = plainPrice(row);
+    const price = recordedUnitPrice(row);
     return price != null && !issuePrices.has(price);
   })) issues.push("return_price_mismatch");
   return issues;
@@ -72,6 +121,7 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
   const groups = new Map<string, ProduceAlert>();
   const withdrawals = new Map<string, Set<string>>();
   const cohorts = new Map<string, Rows>();
+  const withdrawalsByProduct = new Map<string, Rows>();
   const evidence = rows.filter(row => !qa.has(row.accountability_round_id ?? "")
     && !isQaMarketLabel(canonicalMarketLabel(row.market_name)));
   const roundMarketKey = (row: Rows[number]) => {
@@ -84,6 +134,7 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     JSON.stringify([identity(textKey(row.product_name), row.unit), normalizeUnitAlias(row.unit ?? "")]);
 
   const cohortKey = (marketKey: string, row: Rows[number]) => JSON.stringify([marketKey, itemKey(row)]);
+  const productKey = (marketKey: string, canonical: string) => JSON.stringify([marketKey, canonical]);
   for (const row of evidence) {
     const key = roundMarketKey(row);
     if (key) {
@@ -96,6 +147,10 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     const items = withdrawals.get(key) ?? new Set<string>();
     items.add(itemKey(row));
     withdrawals.set(key, items);
+    const priceKey = productKey(key, identity(textKey(row.product_name), row.unit));
+    const productWithdrawals = withdrawalsByProduct.get(priceKey) ?? [];
+    productWithdrawals.push(row);
+    withdrawalsByProduct.set(priceKey, productWithdrawals);
   }
   const cohortIssues = new Map<string, Reason[]>();
   for (const row of evidence) {
@@ -154,8 +209,12 @@ function groupAlerts(rows: Rows, date: string, context: Context): ProduceAlert[]
     const moneyScope = scaled == null || !kind ? "missing_value"
       : !market ? "outside_scope" : market === "พาซิโอ้ผัก" ? "vegetable_documents" : "fruit_documents";
     group.reasons = [...new Set([...group.reasons, ...reasons])];
+    const priceEvidence = (kind === "คืน" || kind === "คืนเสีย") && groupProduceReviewReasons(reasons).documents.length > 0
+      ? returnPriceEvidence(row, canonical, roundKey, roundKey ? withdrawalsByProduct.get(productKey(roundKey, canonical)) ?? [] : [])
+      : undefined;
     group.lines.push({ id: row.id, quantity: row.quantity, kind,
-      valueSatang: scaled == null ? null : Number(scaledToSatang(scaled)), moneyScope });
+      valueSatang: scaled == null ? null : Number(scaledToSatang(scaled)), moneyScope,
+      ...(priceEvidence ? { priceEvidence } : {}) });
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) =>
