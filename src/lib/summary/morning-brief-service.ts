@@ -34,6 +34,7 @@ import {
 
 import { PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
 
+import { morningMarketPdfData } from "./morning-market-pdf-data";
 import { loadFruitRemittance } from "./fruit-remittance";
 import { fruitCoverage, documentTotals } from "./fruit-coverage";
 
@@ -456,7 +457,7 @@ export async function loadMorningBriefReport(
     ...(reportScope === "fruit" ? { fruitRemittance: await loadFruitRemittance(supabase,businessDate,produceRows,roundMarkets,unassignedRows.length,qaRoundIds) } : {}),
     ...(verified ? { verifiedFruitReturns: [...verified.keys()].filter(row => produceSectionOf(row.productName, row.unit) === "fruit")
       .map(row => ({ name: row.productName, unit: row.unit, quantity: row.goodReturnQuantity })) } : {}),
-    ...(reportScope ? { documentTotals: documentTotals(produceRows) } : {}),
+    ...(reportScope ? { documentTotals: documentTotals(produceRows), marketPdf: morningMarketPdfData(produceRows, roundMarkets, reportScope) } : {}),
     ...(returnAdjustment ? {
       returnAdjustment: returnAdjustment.adjustment,
       reconciliationDocumentTotals: documentTotals(produceRows.map(row => row.id === returnAdjustment.rowId

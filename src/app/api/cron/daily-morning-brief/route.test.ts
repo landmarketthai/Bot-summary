@@ -87,7 +87,7 @@ let formatterMessages = ["🌅 สรุปเช้า — 22 สิงหา�
 let pushCalls: Array<{ to: string; text: string; retryKey?: string; message?: LineApiMessage }> = [];
 let acceptedRetryKeys = new Set<string>();
 let failingTarget: string | null = null;
-let pdfCalls: Array<{ client: unknown; report: unknown }> = [];
+let pdfCalls: Array<{ client: unknown; report: unknown; scheduledMarketLayout?: boolean }> = [];
 let pdfError: Error | null = null;
 const pdfOrigin = "https://storage.example.test";
 const pdfBucket = "morning-brief-pdfs";
@@ -119,8 +119,8 @@ mock.module("@/lib/summary/morning-brief-message", () => ({
 
 mock.module("@/lib/summary/morning-brief-pdf", () => ({
   MORNING_BRIEF_PDF_BUCKET: pdfBucket,
-  createMorningBriefPdfArtifact: async (client: unknown, report: unknown) => {
-    pdfCalls.push({ client, report });
+  createMorningBriefPdfArtifact: async (client: unknown, report: unknown, _date?: Date, _deliveryKey?: string, options?: { scheduledMarketLayout?: boolean }) => {
+    pdfCalls.push({ client, report, scheduledMarketLayout: options?.scheduledMarketLayout });
     if (pdfError) throw pdfError;
     return { signedUrl: pdfUrl, bucket: pdfBucket, path: pdfPath, filename: pdfFilename };
   },
@@ -338,6 +338,7 @@ describe("daily morning brief cron", () => {
       },
     });
     expect(formatterCalls).toHaveLength(0);
+    expect(pdfCalls[0]?.scheduledMarketLayout).toBe(true);
     expect(await (await GET(request(query))).json()).toMatchObject({ previouslyAcceptedCount: 1, sent: false });
     expect(pushCalls).toHaveLength(1);
     expect(pdfCalls).toHaveLength(1);
@@ -362,7 +363,7 @@ describe("daily morning brief cron", () => {
       ] } },
     });
     expect(new Set(pushCalls.map((call) => call.retryKey)).size).toBe(4);
-    expect(pdfCalls).toEqual([{ client: serviceClient, report: loadedReport }]);
+    expect(pdfCalls).toEqual([{ client: serviceClient, report: loadedReport, scheduledMarketLayout: false }]);
 
     pushCalls = [];
     await GET(request("?date=2026-08-22&target=C12345678901"));

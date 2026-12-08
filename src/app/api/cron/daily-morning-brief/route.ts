@@ -215,7 +215,8 @@ export async function GET(req: NextRequest) {
           if (performance.now() - started >= 195_000) { deferredCount++; continue; }
           // Freeze the full PDF message before sending so retries reuse the same body.
           stage = "artifact";
-          artifact ??= await createMorningBriefPdfArtifact(supabase, report, new Date(Date.now()), `${briefTargetKey(target)}-${claim.lease_token}`);
+          artifact ??= await createMorningBriefPdfArtifact(supabase, report, new Date(Date.now()),
+            `${briefTargetKey(target)}-${claim.lease_token}`, { scheduledMarketLayout: !hasManualTarget });
           artifactCreated = true;
           const summaryParts = hasManualTarget ? buildMorningBriefMessages(report).map((text, index) => ({
             text, kind: "text" as const, key: morningBriefRetryKey(businessDate, target, index, undefined, reportScope),

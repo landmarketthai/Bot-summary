@@ -282,6 +282,7 @@ export type MorningBriefWhiteSheetStatus = "entered" | "missing" | "unavailable"
 export type MorningBriefScope = "fruit" | "vegetable";
 
 export interface MorningBriefReport {
+  marketPdf?: import("./morning-market-pdf-data").MorningMarketPdfData;
   /** Recorded document totals for assigned scope only, not sales confirmation. */
   documentTotals?: ReturnType<typeof import("./fruit-coverage").documentTotals>;
   reconciliationDocumentTotals?: MorningBriefReport["documentTotals"];
