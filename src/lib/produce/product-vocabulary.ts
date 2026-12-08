@@ -250,17 +250,20 @@ export function canonicalProduceProductIdentity(
   return mechanical(normalizeProductName(packaged));
 }
 
-/**
- * Verified shorthand for new intake. Existing report reads keep their
- * original identity rules, so the shorthand does not recalculate old records.
- */
+const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution>([
+  ["ส้มสาย", { canonicalName: "ส้มสายน้ำผึ้ง", productCode: "ม100" }],
+  ["แก้วแดง", { canonicalName: "แก้วมังกรแดง", productCode: "ม07" }],
+  ["มะเขือราชินี", { canonicalName: "มะเขือเทศราชินี", productCode: "ผ70" }],
+]);
+
+/** Exact operator-approved names, scoped to intake and its round matching. */
 export function canonicalProduceIntakeIdentity(
   rawName: string,
   rawUnit: string | null | undefined,
 ): string {
-  const queenTomato = "มะเขือเทศราชินี";
-  if (mechanical(rawName) === "มะเขือราชินี" && CODE_BY_CANONICAL_NAME.get(queenTomato) === "ผ70") {
-    return queenTomato;
+  const alias = REVIEWED_INTAKE_ALIASES.get(mechanical(rawName));
+  if (alias && CODE_BY_CANONICAL_NAME.get(alias.canonicalName) === alias.productCode) {
+    return alias.canonicalName;
   }
   return canonicalProduceProductIdentity(rawName, rawUnit);
 }
