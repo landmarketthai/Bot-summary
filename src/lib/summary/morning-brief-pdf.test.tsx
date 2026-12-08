@@ -1157,3 +1157,21 @@ test("synthetic scoped PDF keeps document exposure and shows partial verified fr
   expect(new TextDecoder().decode(bytes.slice(0,4))).toBe("%PDF");
   if (process.env.FRUIT_FIXTURE_PDF) await Bun.write(process.env.FRUIT_FIXTURE_PDF,bytes);
 });
+
+test("scheduled opt-in switches layout without replacing the existing fruit renderer", async () => {
+  const { client } = scopeFixture();
+  const result = await loadMorningBriefReport(client, DATE, "fruit");
+  expect(result.marketPdf?.totals.goodReturn.satang).toBe(22000);
+  const generatedAt = new Date("2026-10-20T03:00:00Z");
+  const old = collectText(MorningBriefA4Doc({ report: result, generatedAt }));
+  const scheduled = MorningBriefA4Doc({ report: result, generatedAt, scheduledMarketLayout: true });
+  const updated = collectText(scheduled).replace(/\s+/g, " ");
+  expect(old).not.toContain("รายงานผลไม้รายตลาด");
+  expect(updated).toContain("รายงานผลไม้รายตลาด");
+  expect(updated).toContain("220.00");
+  expect(updated).toContain("ผักบุ้ง");
+  expect(updated).toContain("ผลไม้กล่องและสับปะรดถุง");
+  expect(updated).not.toContain("ใบขาว");
+  registerFonts();
+  expect((await renderToBuffer(scheduled)).subarray(0, 4).toString()).toBe("%PDF");
+});
