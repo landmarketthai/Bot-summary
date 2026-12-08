@@ -529,3 +529,60 @@ describe("queen tomato vocabulary in LINE intake", () => {
     expect(canonicalProduceProductIdentity(short, "โล")).toBe(short);
   });
 });
+
+describe("additional reviewed LINE intake aliases", () => {
+  const cases = [
+    ["ส้มสาย", "ส้มสายน้ำผึ้ง", "ม100", "🍉 ผลไม้", "ส้มจีน"],
+    ["แก้วแดง", "แก้วมังกรแดง", "ม07", "🍉 ผลไม้", "แก้วมังกรขาว"],
+  ] as const;
+  const returnText = (name: string) =>
+    ["ผู้ทดสอบ-ตลาดสมมติ ชั่งคืน 6/10/2569", `1.${name} 47บาท`, "3โล", "จบรายการชั่งคืน"].join("\n");
+  const issue = (name: string, unit = "โล"): RoundMasterRow =>
+    ({ product_name: name, unit, quantity: 8, price_per_unit: 47, transaction_type: "เบิก" });
+
+  it.each(cases)("finalizes %s and its full name against either recorded spelling", async (alias, canonical, code, category) => {
+    expect(approvedProductCode(canonical)).toBe(code);
+    const withdrawal = parseWeighSession(returnText(alias).replaceAll("ชั่งคืน", "เบิก"), DATE);
+    expect(withdrawal.items[0]?.transaction_type).toBe("เบิก");
+    expect(validate(withdrawal).reconciliation).toEqual([]);
+    for (const [entered, master] of [[alias, canonical], [canonical, alias]]) {
+      const text = returnText(entered);
+      const parsed = parseWeighSession(text, DATE);
+      expect(parsed.items[0]?.product_name).toBe(entered);
+      expect(validate(parsed, [issue(master)]).reconciliation).toEqual([]);
+      const db = new FinalizerDouble({
+        pending_session_ingest: [{
+          session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "synthetic-alias",
+          line_timestamp_ms: 1000, raw_text: text,
+        }],
+        raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+        produce_transactions: [{ ...issue(master), accountability_round_id: ROUND_ID }],
+        daily_summaries: [],
+        produce_entry_validation_reviews: [],
+      });
+      const result = await finalizePendingGeneration(db as never, snapshot(text), async () => ({}));
+      expect(result.status).toBe("finalized");
+      const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+      expect(call.args.p_items).toMatchObject([{ product_name: canonical, unit: "โล", quantity: 3, price_per_unit: 47 }]);
+      const receipt = String((call.args.p_session as Row).notification_payload);
+      expect(receipt).toContain(`${category}\n1. ${canonical}`);
+      expect(receipt).toContain("รวมคืน: 141.00 บาท");
+      if (entered === alias) expect(receipt).toContain(`${alias} → ${canonical}`);
+      expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+    }
+  });
+
+  it.each(cases)("keeps %s scoped to its approved product and a comparable unit", (alias, canonical, _code, _category, other) => {
+    const parsed = parseWeighSession(returnText(alias), DATE);
+    expect(validate(parsed, [issue(other)]).reconciliation).toContainEqual(expect.objectContaining({
+      kind: "product_not_withdrawn", productName: alias,
+    }));
+    expect(validate(parsed, [issue(canonical, "ถุง")]).reconciliation).toContainEqual(expect.objectContaining({
+      kind: "unit_not_withdrawn", productName: alias,
+    }));
+    const longerName = `${alias}พิเศษ`;
+    expect(validate(parseWeighSession(returnText(longerName), DATE), [issue(canonical)]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: longerName }));
+    expect(canonicalProduceProductIdentity(alias, "โล")).toBe(alias);
+  });
+});
