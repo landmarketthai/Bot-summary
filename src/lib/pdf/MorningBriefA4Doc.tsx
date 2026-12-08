@@ -706,13 +706,13 @@ function FruitDailyDoc({ report, generatedText, previewLabel }: {
   </Document>;
 }
 
-export function MorningBriefA4Doc({ report, generatedAt, previewLabel }: { report: MorningBriefReport; generatedAt: Date; previewLabel?: string }) {
+export function MorningBriefA4Doc({ report, generatedAt, previewLabel, scheduledMarketLayout = false }: { report: MorningBriefReport; generatedAt: Date; previewLabel?: string; scheduledMarketLayout?: boolean }) {
   const generatedText = new Intl.DateTimeFormat("th-TH", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone: "Asia/Bangkok",
   }).format(generatedAt);
-  if (report.marketPdf && report.marketPdf.scope === report.reportScope) return <MorningMarketDoc data={report.marketPdf} date={report.businessDate} previewLabel={previewLabel} />;
+  if (scheduledMarketLayout && report.marketPdf && report.marketPdf.scope === report.reportScope) return <MorningMarketDoc data={report.marketPdf} date={report.businessDate} previewLabel={previewLabel} />;
   if (report.reportScope === "fruit" && report.fruitRemittance) return <FruitRemittanceDoc data={report.fruitRemittance} date={report.businessDate} unknown={report.fruitCoverage?.unclassified} />;
   if (report.reportScope === "fruit") return <FruitDailyDoc report={report} generatedText={generatedText} previewLabel={previewLabel} />;
   const financialBySection = report.produceFinancial ?? (report.fruitFinancial ? { fruit: report.fruitFinancial } : {});
