@@ -10,6 +10,10 @@ import { loadProduceAlerts } from "@/lib/data-quality/produce-alerts";
 import { DashboardTopBar } from "@/components/dashboard/DashboardTopBar";
 import { ProduceAlertTable } from "@/components/data-quality/ProduceAlertTable";
 
+import { matcherPreviewCases, matcherPreviewEnabled } from "@/lib/data-quality/produce-matcher-preview";
+import { ProduceMatcherPreview } from "@/components/data-quality/ProduceMatcherPreview";
+import { runMatcherPreview } from "./matcher-preview-action";
+
 export const dynamic = "force-dynamic";
 
 export default async function ProduceAlertsPage({ searchParams }: {
@@ -39,6 +43,7 @@ export default async function ProduceAlertsPage({ searchParams }: {
           </form>
           {alerts !== null && <ProduceAlertExportButton {...produceAlertMarkdown(alerts, date)} />}
         </div>
+        {matcherPreviewEnabled(process.env) && <ProduceMatcherPreview cases={matcherPreviewCases} action={runMatcherPreview} />}
         {alerts === null
           ? <p role="alert">โหลดรายการเพื่อตรวจสอบไม่ได้ กรุณาลองใหม่</p>
           : <ProduceAlertTable alerts={alerts} date={date} />}
