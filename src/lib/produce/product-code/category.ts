@@ -102,11 +102,18 @@ export function isRecognizedJukOrange(productName: string): boolean {
   return productName.normalize("NFC").trim() === "ส้มจุก";
 }
 
+/** Keep non-piece golden melon records visible without treating them as the approved unit. */
+export function isGoldenMelonUnitMismatch(productName: string, unit?: string | null): boolean {
+  return productName.normalize("NFC").trim() === "แตงสีทอง"
+    && unit !== undefined && normalizeUnitAlias(unit ?? "") !== "ลูก";
+}
+
 /**
  * Resolve a (already identity-normalized) product name to a report category.
  * Unknown / blank names return ไม่จัดหมวด. Never guesses.
  */
 export function dictionaryCategoryFor(productName: string, unit?: string | null): ReportCategoryId {
+  if (isGoldenMelonUnitMismatch(productName, unit)) return UNCATEGORIZED_CATEGORY_ID;
   if (isRecognizedJukOrange(productName) || isRecognizedBaggedPineapple(productName, unit)) return "ม";
   const entry = dictionaryEntryFor(reviewedMatchingSpellingForUnit(productName, unit) ?? productName);
   if (!entry) return UNCATEGORIZED_CATEGORY_ID;
