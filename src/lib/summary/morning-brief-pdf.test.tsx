@@ -1175,3 +1175,31 @@ test("scheduled opt-in switches layout without replacing the existing fruit rend
   registerFonts();
   expect((await renderToBuffer(scheduled)).subarray(0, 4).toString()).toBe("%PDF");
 });
+
+test("registered golden melon uses its own piece quantity and recorded money in the scheduled fruit PDF", async () => {
+  const { db, client } = scopeFixture();
+  const transactions = db.rows("produce_transactions");
+  const seeds = transactions.filter(row => row.accountability_round_id === "fruit");
+  transactions.splice(0);
+  for (const [name, withdrawn, returned] of [["แตงสีทอง", 6, 2], ["แตงไทย", 5, 3], ["แตงโม", 4, 1]] as const) {
+    for (const seed of seeds) {
+      transactions.push({ ...seed, id: `${name}-${seed.transaction_type}`, product_name: name, unit: "ลูก",
+        quantity: seed.transaction_type === "เบิก" ? withdrawn : returned, price_per_unit: 43 });
+    }
+  }
+  db.seed("accountability_rounds", db.rows("accountability_rounds").filter(row => row.id === "fruit"));
+  db.seed("produce_sessions", db.rows("produce_sessions").filter(row => seeds.some(seed => seed.session_id === row.id))
+    .map(row => ({ ...row, total_items: 3 })));
+  const report = await loadMorningBriefReport(client, DATE, "fruit");
+  expect(report.fruitCoverage?.fruit).toMatchObject({ count: 6, withdrawalSatang: 64500, returnSatang: 25800 });
+  expect(report.verifiedFruitReturns).toContainEqual({ name: "แตงสีทอง", unit: "ลูก", quantity: 2 });
+  expect(report.marketPdf?.returns).toContainEqual(expect.objectContaining({ name: "แตงสีทอง", unit: "ลูก", milli: 2000, satang: 8600 }));
+  expect(report.marketPdf?.returns).toHaveLength(3);
+
+  const generatedAt = new Date("2026-10-20T03:00:00Z");
+  const doc = MorningBriefA4Doc({ report, generatedAt, scheduledMarketLayout: true });
+  const text = collectText(doc);
+  for (const name of ["แตงสีทอง", "แตงไทย", "แตงโม"]) expect(text).toContain(name);
+  registerFonts();
+  expect((await renderToBuffer(doc)).subarray(0, 4).toString()).toBe("%PDF");
+});

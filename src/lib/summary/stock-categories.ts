@@ -24,7 +24,7 @@
  * business disagrees.
  */
 
-import { dictionaryCategoryFor, isRecognizedBaggedPineapple } from "@/lib/produce/product-code/category";
+import { dictionaryCategoryFor, isGoldenMelonUnitMismatch, isRecognizedBaggedPineapple } from "@/lib/produce/product-code/category";
 
 export type StockCategory = "ทุเรียน" | "ผลไม้" | "ผัก" | "ไม่จัดหมวด";
 
@@ -389,7 +389,7 @@ const CATEGORY_BY_PRODUCT = buildMap();
  */
 export function stockCategoryFor(canonicalProductName: string, unit?: string | null): StockCategory {
   const name = canonicalProductName.normalize("NFC").trim();
-  if (!name) return UNCATEGORIZED;
+  if (!name || isGoldenMelonUnitMismatch(name, unit)) return UNCATEGORIZED;
 
   const explicit = CATEGORY_BY_PRODUCT.get(name);
   if (explicit) return explicit;
