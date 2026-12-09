@@ -80,6 +80,7 @@ const OCT5_MUSHROOM_MIGRATION = join(
 const OCT16_FRUIT_MIGRATION = join(
   ROOT, "supabase", "migrations", "20261016113744_produce_product_dictionary_add_production_fruit_vocabulary.sql",
 );
+const GOLDEN_MELON_MIGRATION = join(ROOT, "supabase", "migrations", "20261208120000_produce_product_dictionary_add_golden_melon.sql");
 const MARKET_VEGETABLE_SKUS_MIGRATION = join(
   ROOT, "supabase", "migrations", "20260909030000_produce_product_dictionary_add_market_vegetable_skus.sql",
 );
@@ -188,6 +189,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
     await apply(OCT5_VEGETABLE_MIGRATION);
     await apply(OCT5_MUSHROOM_MIGRATION);
     await apply(OCT16_FRUIT_MIGRATION);
+    await apply(GOLDEN_MELON_MIGRATION);
   });
 
   afterAll(async () => {
@@ -197,11 +199,11 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
 
   // ── The seed is the approved dictionary ───────────────────────────────────
 
-  test("seeds exactly the 327 approved codes after the Oct 16 extension, all enabled", async () => {
-    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("327");
+  test("seeds exactly the 328 approved codes including golden melon, all enabled", async () => {
+    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("328");
     expect(await scalar(
       "SELECT count(*)::text FROM public.produce_product_codes WHERE code_enabled",
-    )).toBe("327");
+    )).toBe("328");
   });
 
   test("keeps the approved namespace ranges", async () => {
@@ -211,7 +213,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
         SELECT category_code, count(*) AS n
         FROM public.produce_product_codes GROUP BY category_code
       ) t`);
-    expect(rows).toBe("ท=27,ป=37,ผ=148,พ=7,ม=102,ห=6");
+    expect(rows).toBe("ท=27,ป=37,ผ=148,พ=7,ม=103,ห=6");
   });
 
   test("stores the canonical name of every code exactly as approved", async () => {
@@ -236,7 +238,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
       ["ม02", "กล้วยน้ำว้า"], ["ม72", "มะม่วงแก้วขมิ้น"], ["ม73", "มะม่วงฟ้าลั่น"],
       ["ม81", "องุ่นไร้แดง"], ["ม84", "ไซมัสเก่า"], ["ม91", "ทับทิมเก่า"],
       ["ม99", "ส้มจีน"], ["ม100", "ส้มสายน้ำผึ้ง"],
-      ["ม101", "กล้วยเล็บมือนาง"], ["ม102", "มะขามป้อม"],
+      ["ม101", "กล้วยเล็บมือนาง"], ["ม102", "มะขามป้อม"], ["ม103", "แตงสีทอง"],
       ["ผ129", "มะเขือม่วง"], ["ป37", "ปลาทู"],
       ["ท26", "ภูเขาไฟลูกค้าเคลม"], ["ห04", "เห็ดออรินจิ"], ["พ07", "มะระถุง"],
     ]) {
@@ -253,7 +255,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
       "DELETE FROM public.produce_product_codes WHERE product_code = 'ม02'",
     );
     expect(error).toContain("must not be deleted");
-    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("327");
+    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("328");
   });
 
   test("refuses to repoint a code at a different product", async () => {
@@ -267,10 +269,9 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
   });
 
   test("refuses to renumber a code", async () => {
-    // ม01-ม102 are now issued, so ม103 — genuinely unissued — is
-    // the target here; either way the guard fires before any target is checked.
+    // ม104 is free; the guard rejects renumbering before checking the target.
     const error = await expectFailure(
-      "UPDATE public.produce_product_codes SET product_code = 'ม103' WHERE product_code = 'ม02'",
+      "UPDATE public.produce_product_codes SET product_code = 'ม104' WHERE product_code = 'ม02'",
     );
     expect(error).toContain("identity is immutable");
   });
@@ -294,11 +295,10 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
       INSERT INTO public.produce_product_codes (product_code, category_code, category_name, canonical_name)
       VALUES ('ก01', 'ก', 'ผลไม้', 'ทดสอบ')`)).toContain("violates check constraint");
 
-    // ม103 (genuinely unissued past ม102) rather than ม63, which
-    // 20260818100000 now issues.
+    // Use the first unissued code so only the malformed prefix can fail.
     expect(await expectFailure(`
       INSERT INTO public.produce_product_codes (product_code, category_code, category_name, canonical_name)
-      VALUES ('ม103', 'ผ', 'ผลไม้', 'ทดสอบ')`)).toContain("produce_product_codes_category_prefix");
+      VALUES ('ม104', 'ผ', 'ผลไม้', 'ทดสอบ')`)).toContain("produce_product_codes_category_prefix");
   });
 
   test("refuses a duplicate code", async () => {
@@ -351,10 +351,10 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
     expect(after).toBe(historyFingerprint);
   });
 
-  test("Oct 16 extension is exactly idempotent on the real dictionary schema", async () => {
+  test("golden melon migration is idempotent on the real dictionary schema", async () => {
     const snapshot = "SELECT jsonb_agg(to_jsonb(p) ORDER BY product_code)::text FROM public.produce_product_codes p";
     const before = await scalar(snapshot);
-    await apply(OCT16_FRUIT_MIGRATION);
+    await apply(GOLDEN_MELON_MIGRATION);
     expect(await scalar(snapshot)).toBe(before);
   });
 
@@ -374,7 +374,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
   });
 });
 
-const FRUIT_EXTENSION_CODES = new Set(["ม99", "ม100", "ม101", "ม102"]);
+const FRUIT_EXTENSION_CODES = new Set(["ม99", "ม100", "ม101", "ม102", "ม103"]);
 const CATALOG_SNAPSHOT = "SELECT jsonb_agg(to_jsonb(p) ORDER BY product_code)::text FROM public.produce_product_codes p";
 
 // A disposable five-column catalog lets fixtures model drift that the real
@@ -434,6 +434,23 @@ describe.skipIf(!pgAvailable)("Oct 16 fruit migration guards on disposable Postg
     await withFruitBaseline(setup, async (database) => {
       const before = await scalar(CATALOG_SNAPSHOT, database);
       const result = await run(readFileSync(OCT16_FRUIT_MIGRATION, "utf8"), database);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain(error);
+      expect(await scalar(CATALOG_SNAPSHOT, database)).toBe(before);
+    });
+  });
+});
+
+describe.skipIf(!pgAvailable)("golden melon catalog guards on disposable PostgreSQL 17", () => {
+  test.each([
+    ["code collision", "('ม103','ม','ผลไม้','สินค้าอื่น',true)", "code collision"],
+    ["name collision", "('ม104','ม','ผลไม้','แตงสีทอง',true)", "another code"],
+  ])("aborts without modifying the catalog on %s", async (_case, inserted, error) => {
+    await withFruitBaseline("", async (database) => {
+      await apply(OCT16_FRUIT_MIGRATION, database);
+      expect((await run(`INSERT INTO public.produce_product_codes VALUES ${inserted}`, database)).code).toBe(0);
+      const before = await scalar(CATALOG_SNAPSHOT, database);
+      const result = await run(readFileSync(GOLDEN_MELON_MIGRATION, "utf8"), database);
       expect(result.code).not.toBe(0);
       expect(result.stderr).toContain(error);
       expect(await scalar(CATALOG_SNAPSHOT, database)).toBe(before);
