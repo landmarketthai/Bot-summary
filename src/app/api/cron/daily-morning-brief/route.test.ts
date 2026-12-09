@@ -87,7 +87,7 @@ let formatterMessages = ["🌅 สรุปเช้า — 22 สิงหา�
 let pushCalls: Array<{ to: string; text: string; retryKey?: string; message?: LineApiMessage }> = [];
 let acceptedRetryKeys = new Set<string>();
 let failingTarget: string | null = null;
-let pdfCalls: Array<{ client: unknown; report: unknown }> = [];
+let pdfCalls: Array<{ client: unknown; report: unknown; scheduledMarketLayout?: boolean }> = [];
 let pdfError: Error | null = null;
 const pdfOrigin = "https://storage.example.test";
 const pdfBucket = "morning-brief-pdfs";
@@ -119,8 +119,8 @@ mock.module("@/lib/summary/morning-brief-message", () => ({
 
 mock.module("@/lib/summary/morning-brief-pdf", () => ({
   MORNING_BRIEF_PDF_BUCKET: pdfBucket,
-  createMorningBriefPdfArtifact: async (client: unknown, report: unknown) => {
-    pdfCalls.push({ client, report });
+  createMorningBriefPdfArtifact: async (client: unknown, report: unknown, _date?: Date, _deliveryKey?: string, options?: { scheduledMarketLayout?: boolean }) => {
+    pdfCalls.push({ client, report, scheduledMarketLayout: options?.scheduledMarketLayout });
     if (pdfError) throw pdfError;
     return { signedUrl: pdfUrl, bucket: pdfBucket, path: pdfPath, filename: pdfFilename };
   },
@@ -220,7 +220,7 @@ describe("daily morning brief cron", () => {
     loadedReport = { readiness: { status: "not_ready", reasons: ["unresolved_vegetable_document"] } };
     const mixed = await GET(request());
     expect(await mixed.json()).toMatchObject({ status: "not_ready", sent: false, newlyAcceptedCount: 0, previouslyAcceptedCount: 1 });
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
   });
   test("review takes precedence over an unready recipient", async () => {
     await GET(request());
@@ -230,9 +230,9 @@ describe("daily morning brief cron", () => {
     const response = await GET(request());
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ status: "needs_review", reviewCount: 1, sent: false });
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
   });
-  test("a repeated vegetable cron is accepted once while fruit remains a separate delivery", async () => {
+  test("manual deliveries remain separate by report scope", async () => {
     Date.now = () => Date.UTC(2026, 7, 23, 7, 0);
     const query = "?date=2026-08-22&target=C12345678901";
     await GET(request(`${query}&scope=vegetable`));
@@ -294,13 +294,13 @@ describe("daily morning brief cron", () => {
     expect(loadCalls).toHaveLength(0);
   });
 
-  test("morning 23/08/2569 loads and formats the PREVIOUS business date, 22/08/2569", async () => {
+  test("morning 23/08/2569 loads the PREVIOUS business date, 22/08/2569", async () => {
     Date.now = () => Date.UTC(2026, 7, 23, 3, 0);
 
     const response = await GET(request());
     expect(response.status).toBe(200);
     expect(loadCalls).toEqual([{ client: serviceClient, businessDate: "2026-08-22", reportScope: "fruit" }]);
-    expect(formatterCalls).toEqual([loadedReport]);
+    expect(formatterCalls).toHaveLength(0);
   });
 
   test("an explicit ?date= is used verbatim, never shifted", async () => {
@@ -308,15 +308,51 @@ describe("daily morning brief cron", () => {
     expect(loadCalls).toEqual([{ client: serviceClient, businessDate: "2026-01-05", reportScope: "fruit" }]);
   });
 
-  test("pushes every formatter chunk in order with deterministic distinct keys", async () => {
+  test.each([
+    ["fruit", 3, "Cowner", "ผลไม้"],
+    ["vegetable", 7, "Cvegetable", "ผัก"],
+  ] as const)("scheduled %s sends the existing PDF card exactly once", async (scope, hour, target, label) => {
+    Date.now = () => Date.UTC(2026, 7, 23, hour, 0);
+    process.env.MORNING_BRIEF_VEGETABLE_LINE_TARGETS = "Cvegetable";
+    formatterMessages = ["part 1", "part 2", "part 3"];
+    const query = `?date=2026-08-22&scope=${scope}`;
+    expect(await (await GET(request(query))).json()).toMatchObject({ pdfDelivered: true });
+    expect(pushCalls).toHaveLength(1);
+    expect(pushCalls[0]).toMatchObject({
+      to: target,
+      retryKey: morningBriefPdfRetryKey("2026-08-22", target, scope),
+      message: {
+        type: "flex",
+        altText: `รายงาน${label} PDF (A4) — 22 สิงหาคม 2569`,
+        contents: {
+          body: { contents: [
+            { text: `รายงาน${label} PDF (A4)` },
+            { text: "22 สิงหาคม 2569" },
+            { text: "ลิงก์ใช้ได้ 7 วัน" },
+          ] },
+          footer: { contents: [
+            { action: { label: "เปิด PDF", uri: `${pdfEndpoint}?token=${pdfToken}&openExternalBrowser=1` } },
+            { action: { label: "ดาวน์โหลด PDF", uri: `${signedPdfUrl}&openExternalBrowser=1` } },
+          ] },
+        },
+      },
+    });
+    expect(formatterCalls).toHaveLength(0);
+    expect(pdfCalls[0]?.scheduledMarketLayout).toBe(true);
+    expect(await (await GET(request(query))).json()).toMatchObject({ previouslyAcceptedCount: 1, sent: false });
+    expect(pushCalls).toHaveLength(1);
+    expect(pdfCalls).toHaveLength(1);
+  });
+
+  test("manual delivery pushes every formatter chunk in order with deterministic distinct keys", async () => {
     formatterMessages = ["part 1", "part 2", "part 3"];
 
-    await GET(request("?date=2026-08-22"));
+    await GET(request("?date=2026-08-22&target=C12345678901"));
     expect(pushCalls.map(({ to, text }) => ({ to, text }))).toEqual([
-      { to: "Cowner", text: "part 1" },
-      { to: "Cowner", text: "part 2" },
-      { to: "Cowner", text: "part 3" },
-      { to: "Cowner", text: `PDF A4\n${pdfUrl}` },
+      { to: "C12345678901", text: "part 1" },
+      { to: "C12345678901", text: "part 2" },
+      { to: "C12345678901", text: "part 3" },
+      { to: "C12345678901", text: `PDF A4\n${pdfUrl}` },
     ]);
     expect(pushCalls.slice(0, 3).every((call) => call.message === undefined)).toBe(true);
     expect(pushCalls[3]?.message).toMatchObject({
@@ -327,15 +363,15 @@ describe("daily morning brief cron", () => {
       ] } },
     });
     expect(new Set(pushCalls.map((call) => call.retryKey)).size).toBe(4);
-    expect(pdfCalls).toEqual([{ client: serviceClient, report: loadedReport }]);
+    expect(pdfCalls).toEqual([{ client: serviceClient, report: loadedReport, scheduledMarketLayout: false }]);
 
     pushCalls = [];
-    await GET(request("?date=2026-08-22"));
+    await GET(request("?date=2026-08-22&target=C12345678901"));
     expect(pushCalls).toHaveLength(0);
   });
 
   test("retry-key namespace never collides with the existing report crons for the same date/target/part", async () => {
-    const briefKey = morningBriefRetryKey("2026-08-22", "Cowner", 0);
+    const briefKey = morningBriefPdfRetryKey("2026-08-22", "Cowner", "fruit");
     const purchaseKey = purchasePlanningRetryKey("2026-08-22", "Cowner", 0);
     const stockKey = stockSummaryRetryKey("2026-08-22", "Cowner", 0);
     expect(briefKey).not.toBe(purchaseKey);
@@ -353,15 +389,15 @@ describe("daily morning brief cron", () => {
     expect((await GET(request(scheduledQuery))).status).toBe(200);
     expect(parityArgs).toEqual({ p_scope: "fruit", p_targets: [key] });
     expect(preflightArgs).toMatchObject({ p_date: "2026-08-22", p_scope: "fruit", p_targets: [key] });
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
     expect((await GET(request(scheduledQuery))).status).toBe(200);
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
     Date.now = () => Date.UTC(2026, 7, 23, 7, 0);
     expect((await GET(request(scheduledQuery + "&scope=vegetable"))).status).toBe(200);
     expect(parityArgs).toEqual({ p_scope: "vegetable", p_targets: [key] });
-    expect(pushCalls).toHaveLength(4);
+    expect(pushCalls).toHaveLength(2);
     expect(pushCalls.every((call) => call.to === "Cmarker12345678901")).toBe(true);
-    expect(new Set(pushCalls.map(call => call.retryKey)).size).toBe(4);
+    expect(new Set(pushCalls.map(call => call.retryKey)).size).toBe(2);
   });
   test("scheduled marker cannot bypass private parity even with a valid group", async () => {
     parityResult = { matched: false, configuredCount: 1, requestedCount: 1, missingCount: 1, excessCount: 1 };
@@ -488,7 +524,7 @@ describe("daily morning brief cron", () => {
     expect(pushCalls).toHaveLength(0);
   });
 
-  test("loader or formatter failure returns 500 without LINE delivery", async () => {
+  test("loader failure returns 500 without LINE delivery", async () => {
     loadError = new Error("report unavailable");
     expect((await GET(request("?date=2026-08-22"))).status).toBe(500);
     expect(pushCalls).toHaveLength(0);
@@ -501,7 +537,9 @@ describe("daily morning brief cron", () => {
     const response = await GET(request("?date=2026-08-22"));
     expect(response.status).toBe(500);
     expect(pushCalls).toHaveLength(0);
-    expect(await response.json()).toMatchObject({ sent: false, failedCount: 1, pdfDelivered: false });
+    expect(formatterCalls).toHaveLength(0);
+    expect([...deliveryRows.values()][0]?.payload).toBeNull();
+    expect(await response.json()).toMatchObject({ sent: false, failedCount: 1, pdfDelivered: false, failureStages: ["artifact"] });
   });
 
   test.each([
@@ -537,30 +575,30 @@ describe("daily morning brief cron", () => {
 
     const response = await GET(request("?date=2026-08-22"));
     expect(response.status).toBe(500);
-    expect(pushCalls.map((call) => call.to)).toEqual(["Cbroken", "Cowner", "Cowner", "Cowner"]);
+    expect(pushCalls.map((call) => call.to)).toEqual(["Cbroken", "Cowner"]);
     expect(await response.json()).toMatchObject({ sent: true, sentCount: 1, failedCount: 1 });
   });
 
   test("concurrent requests claim once, and acceptance survives later calls", async () => {
     const responses = await Promise.all([GET(request()), GET(request()), GET(request())]);
     expect(responses.every((response) => response.status === 200)).toBe(true);
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
     expect(pdfCalls).toHaveLength(1);
     await GET(request());
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
   });
 
   test.each([false, true])("partial/unknown part resumes with frozen body and key: %s", async (unknown) => {
     formatterMessages = ["part 1", "part 2"];
     failPart = "part 2"; unknownAccepted = unknown;
-    expect((await GET(request())).status).toBe(500);
+    expect((await GET(request("?target=C12345678901"))).status).toBe(500);
     expect([...deliveryRows.values()][0].next_part).toBe(1);
     const originalKey = pushCalls[1].retryKey;
     formatterMessages = ["changed after attempt"];
     loadedReport = { readiness: { status: "not_ready", reasons: ["data changed after freeze"] } };
     pdfUrl = "https://example.test/changed";
     failPart = null;
-    await GET(request());
+    await GET(request("?target=C12345678901"));
     expect(pushCalls.map((call) => call.text)).toEqual(["part 1", "part 2", "part 2", `PDF A4\n${signedPdfUrl}`]);
     expect(pushCalls[2].retryKey).toBe(originalKey);
     expect(pdfCalls).toHaveLength(1);
@@ -573,22 +611,22 @@ describe("daily morning brief cron", () => {
     unknownAccepted = true;
     expect((await GET(request(query))).status).toBe(500);
     const row = [...deliveryRows.values()][0]!;
-    expect(row.next_part).toBe(1);
-    const frozen = row.payload!.parts[1]!;
+    expect(row.next_part).toBe(0);
+    const frozen = row.payload!.parts[0]!;
     expect(frozen.message?.type).toBe("flex");
     expect(frozen.key).toBe(morningBriefPdfRetryKey("2026-08-22", "Cowner", "fruit"));
     const expected = { to: "Cowner", text: frozen.text, retryKey: frozen.key, message: frozen.message };
-    expect(pushCalls[1]).toEqual(expected);
+    expect(pushCalls[0]).toEqual(expected);
     expect(acceptedRetryKeys.has(frozen.key)).toBe(true);
 
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     pdfUrl = "https://other.test/changed.pdf";
     expect((await GET(request(query))).status).toBe(200);
-    expect(pushCalls.slice(2)).toEqual([expected]);
+    expect(pushCalls.slice(1)).toEqual([expected]);
     expect(pdfCalls).toHaveLength(1);
     expect(row.state).toBe("accepted");
     expect(await (await GET(request(query))).json()).toMatchObject({ previouslyAcceptedCount: 1, sent: false });
-    expect(pushCalls).toHaveLength(3);
+    expect(pushCalls).toHaveLength(2);
   });
 
   test("resumes a legacy frozen PDF as the original text with its original key", async () => {
@@ -609,6 +647,24 @@ describe("daily morning brief cron", () => {
     expect(pdfCalls).toHaveLength(0);
   });
 
+  test("scheduled retry holds a frozen legacy summary without skipping or sending it", async () => {
+    const date = "2026-08-22";
+    const payload = { artifactPath: "legacy.pdf", parts: [
+      { text: "pending summary", key: morningBriefRetryKey(date, "Cowner", 0), kind: "text" as const },
+      { text: "legacy PDF", key: morningBriefPdfRetryKey(date, "Cowner", "fruit"), kind: "pdf" as const },
+    ] };
+    const row = {
+      state: "pending" as const, lease_token: "", leaseUntil: 0, firstAttempt: Date.now(), frozenAt: Date.now(), next_part: 0, payload,
+    };
+    deliveryRows.set(`${date}/fruit/${briefTargetKey("Cowner")}`, row);
+    const response = await GET(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ status: "needs_review", sent: false, reviewCount: 1 });
+    expect(pushCalls).toHaveLength(0);
+    expect(pdfCalls).toHaveLength(0);
+    expect(row).toMatchObject({ state: "pending", next_part: 0, leaseUntil: 0, payload });
+  });
+
   test("stale claim resumes with the same frozen key after lease expiry", async () => {
     const query = "?date=2026-08-22&target=C12345678901";
     failPart = formatterMessages[0]; unknownAccepted = true;
@@ -627,7 +683,7 @@ describe("daily morning brief cron", () => {
   });
 
   test("a 23h unknown outcome is held for review", async () => {
-    failPart = formatterMessages[0]; unknownAccepted = true;
+    failPart = `PDF A4\n${signedPdfUrl}`; unknownAccepted = true;
     await GET(request());
     const row = [...deliveryRows.values()][0];
     row.leaseUntil = Date.now() + 300_000;
@@ -642,7 +698,7 @@ describe("daily morning brief cron", () => {
   });
 
   test("preflight skip exposes expired unknown delivery as actionable review", async () => {
-    failPart = formatterMessages[0]; unknownAccepted = true;
+    failPart = `PDF A4\n${signedPdfUrl}`; unknownAccepted = true;
     await GET(request());
     const initialNow = Date.now();
     Date.now = () => initialNow + 24*3600_000;
@@ -689,7 +745,7 @@ describe("daily morning brief cron", () => {
     Date.now = () => Date.parse(`2026-08-23T${time}+07:00`);
     expect((await GET(request())).status).toBe(200);
     expect((await GET(request())).status).toBe(200);
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
     expect(deliveryRows.size).toBe(1);
   });
 
@@ -699,21 +755,21 @@ describe("daily morning brief cron", () => {
     Date.now = () => arrival + (calls++ ? 2_000 : 0);
     expect((await GET(request())).status).toBe(200);
     expect(preflightArgs?.p_now).toBe(new Date(arrival).toISOString());
-    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls).toHaveLength(1);
   });
 
-  test("runtime budget leaves a frozen partial delivery for bounded retry", async () => {
-    const timer = spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(195_001);
+  test("runtime budget leaves a frozen PDF delivery for bounded retry", async () => {
+    const timer = spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(195_001);
     try {
       const response = await GET(request());
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ status: "pending", deferredCount: 1, sent: false });
-      expect(pushCalls).toHaveLength(1);
-      expect([...deliveryRows.values()][0].next_part).toBe(1);
+      expect(pushCalls).toHaveLength(0);
+      expect([...deliveryRows.values()][0].next_part).toBe(0);
     } finally { timer.mockRestore(); }
     formatterMessages = ["changed"];
     expect((await GET(request())).status).toBe(200);
-    expect(pushCalls.map((call) => call.text)).toEqual(["🌅 สรุปเช้า — 22 สิงหาคม 2569", `PDF A4\n${signedPdfUrl}`]);
+    expect(pushCalls.map((call) => call.text)).toEqual([`PDF A4\n${signedPdfUrl}`]);
     expect([...deliveryRows.values()][0].state).toBe("accepted");
   });
 });

@@ -286,8 +286,11 @@ export type MorningBriefWhiteSheetStatus = "entered" | "missing" | "unavailable"
 export type MorningBriefScope = "fruit" | "vegetable";
 
 export interface MorningBriefReport {
+  marketPdf?: import("./morning-market-pdf-data").MorningMarketPdfData;
   /** Recorded document totals for assigned scope only, not sales confirmation. */
   documentTotals?: ReturnType<typeof import("./fruit-coverage").documentTotals>;
+  reconciliationDocumentTotals?: MorningBriefReport["documentTotals"];
+  returnAdjustment?: import("@/lib/produce/reviewed-vegetable-documents").ReviewedReturnAdjustment;
   /** Read-only raw source coverage for fruit-market reports. */
   fruitRemittance?: import("./fruit-remittance").FruitRemittance;
   fruitCoverage?: ReturnType<typeof import("./fruit-coverage").fruitCoverage>;
@@ -322,9 +325,11 @@ export interface MorningBriefReport {
 export function documentNetLine(report:MorningBriefReport):string|null {
   // Keep a fruit-only cover separate from outside/unassigned market evidence.
   if(report.reportScope==="fruit" && (report.fruitCoverage?.outside.count || report.fruitCoverage?.unassigned.count))return null;
-  const total=report.documentTotals;
+  const total=report.reconciliationDocumentTotals ?? report.documentTotals;
   if(!total?.count)return null;
   if(total.netSatang==null)return "ยอดตามเอกสารเบิก–คืน: ยังสรุปไม่ได้ (มูลค่าหรือประเภทไม่ครบ)";
+  const adjustment = report.returnAdjustment;
+  if (adjustment) return `ยอดกระทบยอดเบิก–คืน–คืนเสีย ${satangToBahtText(total.netSatang)} บาท · ${adjustment.productName} คืนจริง ${adjustment.recordedQuantity} ${adjustment.unit} ใช้ ${adjustment.appliedQuantity} ${adjustment.unit} แยกส่วนเกิน ${adjustment.excludedQuantity} ${adjustment.unit}`;
   return `ยอดตามเอกสารเบิก–คืน–คืนเสีย ${satangToBahtText(total.netSatang)} บาท (ไม่ใช่ยอดขายยืนยันแล้ว)`;
 }
 /** Review evidence appears once in Fruit/authorized combined context, outside assigned totals. */

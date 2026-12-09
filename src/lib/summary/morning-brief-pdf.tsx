@@ -64,12 +64,13 @@ export async function createMorningBriefPdfArtifact(
   report: MorningBriefReport,
   generatedAt = new Date(),
   deliveryKey?: string,
+  options?: { scheduledMarketLayout?: boolean },
 ): Promise<MorningBriefPdfArtifact> {
   if (deliveryKey !== undefined && !/^[0-9a-f]{64}-[0-9a-f-]{36}$/.test(deliveryKey)) throw new Error("invalid morning brief artifact identity");
   if (report.readiness?.status === "not_ready") throw new Error(`morning brief not_ready: ${report.readiness.reasons.join(", ")}`);
   registerFonts();
   const buffer = await renderToBuffer(
-    <MorningBriefA4Doc report={report} generatedAt={generatedAt} />,
+    <MorningBriefA4Doc report={report} generatedAt={generatedAt} scheduledMarketLayout={options?.scheduledMarketLayout} />,
   );
   const basePath = morningBriefPdfPath(report.businessDate, report.reportScope);
   const path = deliveryKey ? basePath.replace("/", `/${deliveryKey}/`) : basePath;

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DATE, scopeFixture } from "../../../docs/handoffs/split-morning-brief-20261021/fixtures";
+import { documentNetLine } from "./morning-brief";
+import { reviewedPackReturns } from "@/lib/produce/reviewed-vegetable-documents";
 import { canonicalMarketLabel } from "@/lib/market";
 import { loadMorningBriefReport, morningBriefReadiness } from "./morning-brief-service";
 import { createMorningBriefPdfArtifact, morningBriefPdfPath, morningBriefReferencePath } from "./morning-brief-pdf";
@@ -157,6 +159,72 @@ describe("market-scoped Morning Brief UAT (synthetic, no network)", () => {
     expect(references.map((reference) => reference.report.reportScope)).toEqual(["fruit", "vegetable"]);
     expect(references.every((reference) => reference.report.sourceTransactions.length > 0)).toBe(true);
     expect(uploads.every((upload) => upload.path.includes("-fruit-") || upload.path.includes("-vegetable-"))).toBe(true);
+  });
+
+  const vegetableRow = (id: string, product: string, kind: string, unit: string, quantity: number, price: number) => ({
+    id, session_id: id, raw_message_id: `raw-${id}`, session_kind: "supplement",
+    accountability_round_id: "vegetable", market_name: "พาซิโอ้ผัก", transaction_date: DATE,
+    product_name: product, unit, quantity, transaction_type: kind, base_transaction_type: kind,
+    price_per_unit: price, basis_quantity: null, basis_unit: null, basis_price: null,
+  });
+
+  test("the real vegetable loader matches both pack forms and adjusts only the authorized documentary net", async () => {
+    const records = [
+      vegetableRow("curry-issue", "ชุดแกงเปราะ", "เบิก", "ชุด", 5, 31),
+      vegetableRow("curry-return", "แกงเปอะ", "คืน", "แพค", 3, 31),
+      vegetableRow("soup-issue", "ชุดเครื่องต้มจึด", "เบิก", "ชุด", 4, 23),
+      vegetableRow("soup-return", "เครื่องต้มจึด", "คืน", "แพค", 2, 23),
+      vegetableRow("flower-issue", "ดอกผักปลัง", "เบิก", "โล", 2.3, 50),
+      vegetableRow("flower-return", "ดอกผักปลัง", "คืน", "โล", 2.9, 50),
+    ];
+    const fixtures = scopeFixture({ withdrawal: false, goodReturn: false, extraRows: records });
+    const envName = "REVIEWED_VEGETABLE_RETURN_ADJUSTMENT";
+    const saved = process.env[envName];
+    try {
+      delete process.env[envName];
+      const raw = await loadMorningBriefReport(fixtures.client, DATE, "vegetable");
+      expect(raw.documentTotals?.netSatang).toBe(7800);
+      expect(raw.reconciliationDocumentTotals).toBeUndefined();
+      expect(raw.sales.confirmedSalesSatang).toBe(10800);
+      expect(raw.salesDetails).toContainEqual(expect.objectContaining({
+        productName: "ชุดแกงเปราะ", unit: "ชุด", withdrawnQuantity: 5, goodReturnQuantity: 3, soldQuantity: 2,
+      }));
+      expect(raw.salesDetails).toContainEqual(expect.objectContaining({
+        productName: "ชุดเครื่องต้มจึด", unit: "ชุด", withdrawnQuantity: 4, goodReturnQuantity: 2, soldQuantity: 2,
+      }));
+      const approval = { businessDate: DATE, roundId: "vegetable", withdrawalQuantity: "2.3", returnQuantity: "2.9", unitPrice: "50" };
+      process.env[envName] = JSON.stringify(approval);
+      const report = await loadMorningBriefReport(fixtures.client, DATE, "vegetable");
+      expect(report.documentTotals).toEqual(raw.documentTotals);
+      expect(report.reconciliationDocumentTotals).toMatchObject({ returnSatang: 25400, netSatang: 10800 });
+      expect(report.returnAdjustment).toMatchObject({ recordedQuantity: 2.9, appliedQuantity: 2.3, excludedQuantity: 0.6, excludedSatang: 3000 });
+      expect(report.salesDetails).toContainEqual(expect.objectContaining({
+        productName: "ดอกผักปลัง", goodReturnQuantity: 2.9, reasons: expect.arrayContaining(["returns_exceed_withdrawal"]),
+      }));
+      expect(documentNetLine(report)).toContain("คืนจริง 2.9 โล ใช้ 2.3 โล แยกส่วนเกิน 0.6 โล");
+      expect(report.whiteSheetStatus).toBe(raw.whiteSheetStatus);
+      expect(report.reconciliation).toEqual(raw.reconciliation);
+      expect((await loadMorningBriefReport(fixtures.client, DATE, "fruit")).returnAdjustment).toBeUndefined();
+      for (const stale of [{ businessDate: "2026-10-18" }, { roundId: "other-round" }, { returnQuantity: "3.1" }, { unitPrice: "55" }]) {
+        process.env[envName] = JSON.stringify({ ...approval, ...stale });
+        expect((await loadMorningBriefReport(fixtures.client, DATE, "vegetable")).returnAdjustment).toBeUndefined();
+      }
+      expect(fixtures.db.rows("produce_transactions").filter(row => records.some(record => record.id === row.id))).toEqual(records);
+    } finally {
+      if (saved === undefined) delete process.env[envName]; else process.env[envName] = saved;
+    }
+  });
+
+  test("reviewed pack matches do not carry across markets or rounds or apply to other products and units", () => {
+    const issued = vegetableRow("issued", "ชุดแกงเปราะ", "เบิก", "ชุด", 7, 39);
+    const returned = vegetableRow("returned", "แกงเปอะ", "คืน", "แพค", 4, 39);
+    const market = (round: string) => round === "vegetable" || round === "another" ? "พาซิโอ้ผัก" : null;
+    expect(reviewedPackReturns([issued, returned], market).get("returned")).toEqual({ product_name: "ชุดแกงเปราะ", unit: "ชุด" });
+    for (const wrong of [{ market_name: "ตลาดสมมติ" }, { accountability_round_id: "another" },
+      { unit: "ถุง" }, { product_name: "แกงเปราะสมมติ" }, { transaction_type: "เบิก" }]) {
+      expect(reviewedPackReturns([issued, { ...returned, ...wrong }], market).size).toBe(0);
+    }
+    expect(reviewedPackReturns([issued, returned], () => null).size).toBe(0);
   });
 
   test("delivery keys are stable, scope-specific, and PDF-independent of text pagination", () => {

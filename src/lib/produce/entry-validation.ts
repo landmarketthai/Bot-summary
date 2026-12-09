@@ -32,11 +32,11 @@ import {
   resolveUnitQuantity,
 } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName } from "@/lib/summary/remaining-fruit";
-import { isRecognizedBaggedPineapple, isRecognizedJukOrange } from "./product-code/category";
+import { isRecognizedBaggedPineapple, isGoldenMelonUnitMismatch, isRecognizedJukOrange } from "./product-code/category";
 import { isReviewedFieldSpelling, reviewedMatchingSpellingForUnit } from "./approved-product-spellings";
 import { baseTransactionType } from "@/lib/summary/transactions";
 import {
-  canonicalProduceProductIdentity,
+  canonicalProduceIntakeIdentity,
   isApprovedProductName,
   suggestDictionaryProducts,
   type ProductVocabularySuggestion,
@@ -209,7 +209,7 @@ export function masterCellKey(productName: string, unit: string): string {
  * neither invents a product.
  */
 function canonicalProductIdentity(productName: string, unit: string | null | undefined): string {
-  return reviewedMatchingSpellingForUnit(productName, unit) ?? normalizeProductName(canonicalProduceProductIdentity(productName, unit));
+  return reviewedMatchingSpellingForUnit(productName, unit) ?? normalizeProductName(canonicalProduceIntakeIdentity(productName, unit));
 }
 
 export function emptyWithdrawalMaster(): WithdrawalMaster {
@@ -493,13 +493,15 @@ function vocabularyExceptions(parsed: WeighSession): ProduceValidationReconcilia
   for (const item of [...parsed.items].sort((a, b) => a.item_number - b.item_number)) {
     if (baseTransactionType(item.transaction_type) !== "เบิก") continue;
     const name = item.product_name.normalize("NFC").replace(/\s+/g, " ").trim();
-    if (!name || isRecognizedJukOrange(name) || isRecognizedBaggedPineapple(name, item.unit) || reviewedMatchingSpellingForUnit(name, item.unit) || seen.has(name)) continue;
+    if (!name || isRecognizedJukOrange(name) || isRecognizedBaggedPineapple(name, item.unit)
+      || reviewedMatchingSpellingForUnit(name, item.unit) || seen.has(name)) continue;
     seen.add(name);
     // A box-suffixed spelling is judged on the identity the master will use,
     // so the operator is not asked to vouch for a name the round already
     // treats as แอปเปิ้ล. The suggestion list still describes what they typed.
-    const identity = canonicalProduceProductIdentity(name, item.unit);
-    if (isApprovedProductName(identity) || isReviewedFieldSpelling(identity, item.unit)) continue;
+    const identity = canonicalProduceIntakeIdentity(name, item.unit);
+    if (!isGoldenMelonUnitMismatch(identity, item.unit)
+      && (isApprovedProductName(identity) || isReviewedFieldSpelling(identity, item.unit))) continue;
     exceptions.push({
       kind: "unknown_product_vocabulary",
       itemNumber: item.item_number,

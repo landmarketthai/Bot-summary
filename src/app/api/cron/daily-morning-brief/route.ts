@@ -219,11 +219,13 @@ export async function GET(req: NextRequest) {
           if (performance.now() - started >= 195_000) { deferredCount++; continue; }
           // Freeze the full PDF message before sending so retries reuse the same body.
           stage = "artifact";
-          artifact ??= await createMorningBriefPdfArtifact(supabase, report, new Date(Date.now()), `${briefTargetKey(target)}-${claim.lease_token}`);
+          artifact ??= await createMorningBriefPdfArtifact(supabase, report, new Date(Date.now()),
+            `${briefTargetKey(target)}-${claim.lease_token}`, { scheduledMarketLayout: !hasManualTarget });
           artifactCreated = true;
-          const parts = buildMorningBriefMessages(report).map((text, index) => ({ text, kind: "text" as const,
-            key: morningBriefRetryKey(businessDate, target, index, undefined, reportScope) }));
-          const payload = { artifactPath: artifact.path, parts: [...parts, {
+          const summaryParts = hasManualTarget ? buildMorningBriefMessages(report).map((text, index) => ({
+            text, kind: "text" as const, key: morningBriefRetryKey(businessDate, target, index, undefined, reportScope),
+          })) : [];
+          const payload = { artifactPath: artifact.path, parts: [...summaryParts, {
             text: morningBriefPdfLineMessage(artifact.signedUrl), kind: "pdf" as const,
             message: buildMorningBriefPdfFlexMessage(artifact, businessDate, reportScope),
             key: morningBriefPdfRetryKey(businessDate, target, reportScope),
@@ -232,6 +234,12 @@ export async function GET(req: NextRequest) {
           claim = await briefDelivery(supabase, businessDate, reportScope, target, "freeze", claim, payload);
         }
         const parts = claim.payload!.parts;
+        // Older frozen payloads may contain summary parts. The ledger cannot skip unaccepted parts.
+        if (!hasManualTarget && parts.slice(claim.next_part).some((part) => part.kind === "text")) {
+          reviewCount++;
+          logger.warn("morning brief frozen summary pending review", { businessDate, reportScope });
+          continue;
+        }
         for (let index = claim.next_part; index < parts.length; index++) {
           if (performance.now() - started >= 195_000) { deferredCount++; break; }
           stage = "prepare";

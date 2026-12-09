@@ -24,7 +24,7 @@
  * business disagrees.
  */
 
-import { approvedCategoryFor, dictionaryCategoryFor, isRecognizedBaggedPineapple, type ApprovedCategoryCode } from "@/lib/produce/product-code/category";
+import { approvedCategoryFor, dictionaryCategoryFor, isGoldenMelonUnitMismatch, isRecognizedBaggedPineapple, type ApprovedCategoryCode } from "@/lib/produce/product-code/category";
 
 export type StockCategory = "ทุเรียน" | "ผลไม้" | "ผัก" | "ไม่จัดหมวด";
 
@@ -395,7 +395,7 @@ const STOCK_CATEGORY_BY_CODE: Record<ApprovedCategoryCode, StockCategory> = {
  */
 export function stockCategoryFor(canonicalProductName: string, unit?: string | null): StockCategory {
   const name = canonicalProductName.normalize("NFC").trim();
-  if (!name) return UNCATEGORIZED;
+  if (!name || isGoldenMelonUnitMismatch(name, unit)) return UNCATEGORIZED;
 
   // Approved category rules are the one cross-report policy and win first.
   const approved = approvedCategoryFor(name);

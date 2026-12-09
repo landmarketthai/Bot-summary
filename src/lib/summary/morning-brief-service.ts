@@ -1,3 +1,4 @@
+import { reviewedFlowerReturn, reviewedPackReturns } from "@/lib/produce/reviewed-vegetable-documents";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { logger } from "@/lib/logger";
@@ -33,6 +34,7 @@ import {
 
 import { PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
 
+import { morningMarketPdfData } from "./morning-market-pdf-data";
 import { loadFruitRemittance } from "./fruit-remittance";
 import { fruitCoverage, documentTotals } from "./fruit-coverage";
 
@@ -355,6 +357,14 @@ export async function loadMorningBriefReport(
     return reportScope === "vegetable" ? vegetable : !vegetable;
   } : undefined;
   const produceRows = allRows.filter((row) => !marketFilter || marketFilter(row.market_name, row.accountability_round_id));
+  const vegetableMatch = reportScope === "vegetable"
+    ? reviewedPackReturns(produceRows, round => roundMarkets.get(round)) : undefined;
+  const salesRows = vegetableMatch?.size ? produceRows.map(row => {
+    const match = row.id ? vegetableMatch.get(row.id) : undefined;
+    return match ? { ...row, ...match } : row;
+  }) : produceRows;
+  const returnAdjustment = reportScope === "vegetable"
+    ? reviewedFlowerReturn(produceRows, businessDate, round => roundMarkets.get(round)) : undefined;
   // The full review bucket is shown once, to Fruit's authorized recipients.
   const unassignedRows = reportScope === "fruit" ? allRows.filter((row) =>
     !isQaMarketLabel(canonicalMarketLabel(row.market_name))
@@ -393,7 +403,7 @@ export async function loadMorningBriefReport(
   const [purchasePlanning, sales, reconciliation, whiteSheetStatus] = await Promise.all([
     loadPurchasePlanningReport(supabase, businessDate, { rows: produceRows, marketFilter, failures,
       houseStock: reportScope === "vegetable" ? { status: "none" } : undefined }),
-    loadSalesReport(supabase, businessDate, { requireReturnEvidence: true, rows: produceRows, marketFilter, failures, roundMarketLabels: roundMarkets }),
+    loadSalesReport(supabase, businessDate, { requireReturnEvidence: true, rows: salesRows, marketFilter, failures, roundMarketLabels: roundMarkets }),
     loadReconciliation(supabase, businessDate, marketFilter),
     loadWhiteSheetStatus(supabase, businessDate, marketFilter),
   ]);
@@ -447,7 +457,12 @@ export async function loadMorningBriefReport(
     ...(reportScope === "fruit" ? { fruitRemittance: await loadFruitRemittance(supabase,businessDate,produceRows,roundMarkets,unassignedRows.length,qaRoundIds) } : {}),
     ...(verified ? { verifiedFruitReturns: [...verified.keys()].filter(row => produceSectionOf(row.productName, row.unit) === "fruit")
       .map(row => ({ name: row.productName, unit: row.unit, quantity: row.goodReturnQuantity })) } : {}),
-    ...(reportScope ? { documentTotals: documentTotals(produceRows) } : {}),
+    ...(reportScope ? { documentTotals: documentTotals(produceRows), marketPdf: morningMarketPdfData(produceRows, roundMarkets, reportScope) } : {}),
+    ...(returnAdjustment ? {
+      returnAdjustment: returnAdjustment.adjustment,
+      reconciliationDocumentTotals: documentTotals(produceRows.map(row => row.id === returnAdjustment.rowId
+        ? { ...row, quantity: returnAdjustment.adjustment.appliedQuantity } : row)),
+    } : {}),
     ...(unassigned ? { unassigned } : {}),
     purchasePlanning: summarizePurchasePlanning(purchasePlanning),
     sales: salesSummary,
