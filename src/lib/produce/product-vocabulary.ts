@@ -250,7 +250,9 @@ export function canonicalProduceProductIdentity(
   return mechanical(normalizeProductName(packaged));
 }
 
-const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution>([
+const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution & { unit?: string }>([
+  ["แอปเปื้ลเขียว", { canonicalName: "แอปเปิ้ลเขียว", productCode: "ม82", unit: "ลูก" }],
+  ["แก้วขมิ้น", { canonicalName: "มะม่วงแก้วขมิ้น", productCode: "ม72", unit: "โล" }],
   ["ส้มสาย", { canonicalName: "ส้มสายน้ำผึ้ง", productCode: "ม100" }],
   ["แก้วแดง", { canonicalName: "แก้วมังกรแดง", productCode: "ม07" }],
   ["มะเขือราชินี", { canonicalName: "มะเขือเทศราชินี", productCode: "ผ70" }],
@@ -262,7 +264,8 @@ export function canonicalProduceIntakeIdentity(
   rawUnit: string | null | undefined,
 ): string {
   const alias = REVIEWED_INTAKE_ALIASES.get(mechanical(rawName));
-  if (alias && CODE_BY_CANONICAL_NAME.get(alias.canonicalName) === alias.productCode) {
+  if (alias && CODE_BY_CANONICAL_NAME.get(alias.canonicalName) === alias.productCode
+    && (!alias.unit || normalizeUnitAlias(rawUnit ?? "") === alias.unit)) {
     return alias.canonicalName;
   }
   return canonicalProduceProductIdentity(rawName, rawUnit);
