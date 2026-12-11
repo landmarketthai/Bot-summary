@@ -1,5 +1,5 @@
 import { exactLineTotalScaled, scaledToSatang, toScaledDecimal } from "@/lib/produce/exact-line-total";
-import { canonicalProduceIntakeIdentity } from "@/lib/produce/product-vocabulary";
+import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import { documentProductSection } from "./fruit-coverage";
 import { morningBriefMarket } from "./morning-brief-identity";
@@ -50,7 +50,8 @@ export function morningMarketPdfData(rows: readonly Row[], labels: ReadonlyMap<s
   for (const r of rows) {
     const name = r.product_name?.trim() || "ไม่ระบุชื่อ";
     const unit = normalizeUnitAlias(r.unit ?? "");
-    const canonical = canonicalProduceIntakeIdentity(name, unit);
+    // Intake aliases apply when a line is saved, so reruns keep the scope of recorded rows.
+    const canonical = canonicalProduceProductIdentity(name, unit);
     const product: Special | null =
       canonical === "ผลไม้กล่อง" && unit === "กล่อง" ? "boxes" :
       unit === "ถุง" && ["สับปะรด","สับปะรดถุง","สัปปะรด","สัปปะรดถุง"].includes(canonical) ? "bags" : null;
