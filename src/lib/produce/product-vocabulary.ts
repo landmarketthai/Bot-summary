@@ -269,6 +269,22 @@ const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution & { un
   ["ดอกสโหน", { canonicalName: "ดอกโสน", productCode: "ผ33", unit: "โล" }],
   ["ตั้งโอ๋", { canonicalName: "ใบตั้งโอ๋", productCode: "ผ99", unit: "กำ" }],
   ["สะบปะรด", { canonicalName: "สับปะรด", productCode: "ม49", unit: "ลูก" }],
+  ["เชียนทีอ", { canonicalName: "เซียนท้อ", productCode: "ม12", unit: "โล" }],
+  ["ดอกหอท", { canonicalName: "ดอกหอม", productCode: "ผ34", unit: "กำ" }],
+  ["กะหล่ำม่วง", { canonicalName: "กะหล่ำปลีม่วง", productCode: "ผ149", unit: "หัว" }],
+  ["กะกล่ำม่วง", { canonicalName: "กะหล่ำปลีม่วง", productCode: "ผ149", unit: "หัว" }],
+  ["สาลึ่", { canonicalName: "สาลี่", productCode: "ม50", unit: "ลูก" }],
+  ["กนะชายซอย", { canonicalName: "กระชายซอย", productCode: "ผ03", unit: "แพค" }],
+  ["แตงกวายึ่ปุ่น", { canonicalName: "แตงกวาญี่ปุ่น", productCode: "ผ38", unit: "แพค" }],
+  ["บอคเคอรี่", { canonicalName: "บรอกโคลี", productCode: "ผ49", unit: "หัว" }],
+  ["มะระขึ้นก", { canonicalName: "มะระขี้นก", productCode: "ผ80", unit: "แพค" }],
+  ["มพเขือยาวม่วง", { canonicalName: "มะเขือยาวม่วง", productCode: "ผ76", unit: "แพค" }],
+  ["ฝรุั่ง", { canonicalName: "ฝรั่ง", productCode: "ม18", unit: "โล" }],
+  // Correct the three reviewed tofu spellings even on suspect units. The unit itself is kept for validation.
+  ["เต้าหุ้แผ่น", { canonicalName: "เต้าหู้แผ่น", productCode: "ผ151" }],
+  ["เต้าหุ้หลอด", { canonicalName: "เต้าหู้หลอด", productCode: "ผ152" }],
+  ["เต้าหุ้พวง", { canonicalName: "เต้าหู้พวง", productCode: "ผ153" }],
+  ["พริกชีฟ้่า", { canonicalName: "พริกชีฟ้า", productCode: "ผ160", unit: "แพค" }],
 ]);
 
 /** Exact operator-approved names, scoped to intake and its round matching. */
