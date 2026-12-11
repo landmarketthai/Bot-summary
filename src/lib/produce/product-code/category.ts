@@ -108,12 +108,37 @@ export function isGoldenMelonUnitMismatch(productName: string, unit?: string | n
     && unit !== undefined && normalizeUnitAlias(unit ?? "") !== "ลูก";
 }
 
+// Exact catalog items with one operator-approved unit. Unspecified unit lookups can still resolve the category.
+const REVIEWED_CATALOG_UNITS = new Map<string, string>([
+  ["กะหล่ำปลีม่วง", "หัว"],
+  ["กล้วยหักมุก", "หวี"],
+  ["ผักกาดขาวกำ", "กำ"],
+  ["เต้าหู้แผ่น", "แผ่น"],
+  ["เต้าหู้หลอด", "หลอด"],
+  ["เต้าหู้พวง", "พวง"],
+  ["พริกแห้งทอด", "แพค"],
+  ["แตงโมอ่อน", "แพค"],
+  ["มะเขือเล็กรวม", "แพค"],
+  ["ข่า", "แพค"],
+  ["พริกขี้หนู", "แพค"],
+  ["หน่อไม้ต้มเหลือง", "ถุง"],
+  ["พริกชีฟ้า", "แพค"],
+  ["ดอกผักปลัง", "โล"],
+]);
+
+export function isReviewedCatalogUnitMismatch(productName: string, unit?: string | null): boolean {
+  const approvedUnit = REVIEWED_CATALOG_UNITS.get(productName.normalize("NFC").trim());
+  return approvedUnit !== undefined && unit !== undefined && normalizeUnitAlias(unit ?? "") !== approvedUnit;
+}
+
 /**
  * Resolve a (already identity-normalized) product name to a report category.
  * Unknown / blank names return ไม่จัดหมวด. Never guesses.
  */
 export function dictionaryCategoryFor(productName: string, unit?: string | null): ReportCategoryId {
-  if (isGoldenMelonUnitMismatch(productName, unit)) return UNCATEGORIZED_CATEGORY_ID;
+  if (isGoldenMelonUnitMismatch(productName, unit) || isReviewedCatalogUnitMismatch(productName, unit)) {
+    return UNCATEGORIZED_CATEGORY_ID;
+  }
   if (isRecognizedJukOrange(productName) || isRecognizedBaggedPineapple(productName, unit)) return "ม";
   const entry = dictionaryEntryFor(reviewedMatchingSpellingForUnit(productName, unit) ?? productName);
   if (!entry) return UNCATEGORIZED_CATEGORY_ID;
