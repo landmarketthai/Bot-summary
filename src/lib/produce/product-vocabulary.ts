@@ -256,6 +256,19 @@ const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution & { un
   ["ส้มสาย", { canonicalName: "ส้มสายน้ำผึ้ง", productCode: "ม100" }],
   ["แก้วแดง", { canonicalName: "แก้วมังกรแดง", productCode: "ม07" }],
   ["มะเขือราชินี", { canonicalName: "มะเขือเทศราชินี", productCode: "ผ70" }],
+  ["แตงโมสีทอง", { canonicalName: "แตงสีทอง", productCode: "ม103", unit: "ลูก" }],
+  ["องุุ่นไรออส", { canonicalName: "องุ่นไร้ออส", productCode: "ม76", unit: "โล" }],
+  ["แตงไทน", { canonicalName: "แตงไทย", productCode: "ม13", unit: "ลูก" }],
+  ["ผลไมักล่อง", { canonicalName: "ผลไม้กล่อง", productCode: "พ01", unit: "กล่อง" }],
+  ["กวางตุ้งญึ่ปุ่น", { canonicalName: "กวางตุ้งญี่ปุ่น", productCode: "ผ14", unit: "หัว" }],
+  ["เชียนท้อ", { canonicalName: "เซียนท้อ", productCode: "ม12", unit: "โล" }],
+  ["มะเขือราชีนี", { canonicalName: "มะเขือเทศราชินี", productCode: "ผ70", unit: "โล" }],
+  ["สาระแหน่", { canonicalName: "สะระแหน่", productCode: "ผ104", unit: "กำ" }],
+  ["บล็อกโคลี่", { canonicalName: "บรอกโคลี", productCode: "ผ49", unit: "หัว" }],
+  ["ไชยเท้า", { canonicalName: "หัวไชเท้า", productCode: "ผ93", unit: "หัว" }],
+  ["ดอกสโหน", { canonicalName: "ดอกโสน", productCode: "ผ33", unit: "โล" }],
+  ["ตั้งโอ๋", { canonicalName: "ใบตั้งโอ๋", productCode: "ผ99", unit: "กำ" }],
+  ["สะบปะรด", { canonicalName: "สับปะรด", productCode: "ม49", unit: "ลูก" }],
 ]);
 
 /** Exact operator-approved names, scoped to intake and its round matching. */
