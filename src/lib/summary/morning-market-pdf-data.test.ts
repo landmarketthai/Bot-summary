@@ -26,6 +26,18 @@ describe("morning market PDF", () => {
     expect(d.special[0]!.total.damagedReturn.satang).toBe(2000);
     expect(d.totals.netSatang).toBe(73600);
   });
+  test("keeps already recorded spellings and counts only finalized fruit boxes in the box table", () => {
+    const market = "ตลาดสมมติ";
+    const report = morningMarketPdfData([
+      line(market, "r", "ผลไมักล่อง", "กล่อง", "คืน", "2", "17"),
+      line(market, "r", "ผลไม้กล่อง", "กล่อง", "คืน", "3", "19"),
+      line(market, "r", "เมล่อนกล่อง", "กล่อง", "คืน", "4", "23"),
+    ], new Map([["r", market]]), "fruit");
+    expect(report.totals.goodReturn.satang).toBe(18300);
+    expect(report.special[0]).toMatchObject({ product: "boxes", total: { goodReturn: { milli: 3000, satang: 5700 } } });
+    expect(report.returns).toContainEqual(expect.objectContaining({ name: "ผลไมักล่อง", satang: 3400 }));
+  });
+
   test("vegetable scope filters fruit extras but preserves recorded damage", () => {
     const m="พาซิโอ้ผัก";
     const d=morningMarketPdfData([
