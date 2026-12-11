@@ -1,6 +1,7 @@
 import { canonicalMarketLabel } from "@/lib/market";
 import { isSoldOutByAbsentReturn, satangToBahtText, type SalesReport, type SalesIdentityRow } from "@/lib/sales/calculate";
 import type { SalesValueStatus } from "@/lib/sales/calculate";
+import { approvedCategoryFor, DICTIONARY_CATEGORY_NAME } from "@/lib/produce/product-code/category";
 import { PRODUCT_CODE_ENTRIES } from "@/lib/produce/product-code/dictionary";
 import { reviewedMatchingSpellingForUnit } from "@/lib/produce/approved-product-spellings";
 import { canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
@@ -46,7 +47,10 @@ export function morningBriefProductIdentity(productName: string, unit: string): 
 } {
   const canonical = reviewedMatchingSpellingForUnit(productName, unit) ?? canonicalProduceProductIdentity(productName, unit);
   const section = produceSectionOf(canonical, unit);
-  const category = CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical, unit);
+  const approved = approvedCategoryFor(canonical);
+  const category = approved
+    ? DICTIONARY_CATEGORY_NAME[approved]
+    : CATEGORY_BY_PRODUCT.get(canonical) ?? stockCategoryFor(canonical, unit);
   return {
     productName: canonical,
     // Special packs contain both fruit and vegetables; assign their explicit section.

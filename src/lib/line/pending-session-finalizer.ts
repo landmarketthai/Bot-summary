@@ -72,7 +72,8 @@ import type {
 import { getRuntimeEnvironment } from "@/lib/runtime-environment";
 
 type Supabase = SupabaseClient<Database>;
-type PushMessage = (...args: Parameters<typeof pushLineMessage>) => Promise<unknown>;
+// The finalizer only pushes text; pushLineMessage also accepts message arrays.
+type PushMessage = (to: string, text: string, retryKey?: string, options?: Parameters<typeof pushLineMessage>[3]) => Promise<unknown>;
 
 export interface PendingFinalizerRun {
   due: number;
