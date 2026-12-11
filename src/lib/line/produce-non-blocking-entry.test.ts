@@ -13,7 +13,7 @@ import type { PendingSession } from "./pending-session-service";
 import { parseWeighSession, getWeighSessionFinalizationErrors } from "@/lib/parsers/weigh-session/parser";
 import type { WeighSession } from "@/lib/parsers/weigh-session/types";
 import { validateProduceEntry, type RoundMasterRow } from "@/lib/produce/entry-validation";
-import { approvedProductCode, canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { approvedProductCode, canonicalProduceIntakeIdentity, canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import { resolveProduceCategory } from "@/lib/summary/produce-category-totals";
 import { exactLineTotalScaled, scaledToBaht } from "@/lib/produce/exact-line-total";
 
@@ -939,5 +939,212 @@ describe("reviewed whole pineapple spelling in LINE intake", () => {
     expect(validate(parseWeighSession(textFor(longerName), DATE), [withdrawal(full)]).reconciliation)
       .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: longerName }));
     expect(canonicalProduceProductIdentity(alias, "ลูก")).toBe(alias);
+  });
+});
+
+describe("reviewed unit-scoped spellings for withdrawals and both kinds of return", () => {
+  const documents = [
+    { command: "เบิก", kind: "เบิก", total: "รวมเบิก" },
+    { command: "ชั่งคืน", kind: "คืน", total: "รวมคืน" },
+    { command: "คืนเสีย", kind: "คืนเสีย", total: "รวมเสีย" },
+  ] as const;
+  const textFor = (name: string, unit: string, command: typeof documents[number]["command"]) =>
+    [`ผู้ทดสอบ-ตลาดสมมติ ${command} 6/10/2569`, `1.${name} 23บาท`, `2${unit}`, `จบรายการ${command}`].join("\n");
+  const issue = (name: string, unit: string): RoundMasterRow =>
+    ({ product_name: name, unit, quantity: 11, price_per_unit: 23, transaction_type: "เบิก" });
+
+  it.each([
+    ["เชียนทีอ", "เซียนท้อ", "ม12", "โล"],
+    ["ดอกหอท", "ดอกหอม", "ผ34", "กำ"],
+    ["กะหล่ำม่วง", "กะหล่ำปลีม่วง", "ผ149", "หัว"],
+    ["กะกล่ำม่วง", "กะหล่ำปลีม่วง", "ผ149", "หัว"],
+  ])("finalizes %s as %s (%s) in %s only", async (alias, canonical, code, unit) => {
+    expect(approvedProductCode(canonical)).toBe(code);
+    const enteredUnit = unit === "โล" ? "กก" : unit === "แพค" ? "แพ็ค" : unit;
+    const section = code.startsWith("ม") ? "🍉 ผลไม้" : "🥬 ผัก";
+
+    for (const { command, kind, total } of documents) {
+      const text = textFor(alias, enteredUnit, command);
+      const parsed = parseWeighSession(text, DATE);
+      expect(parsed.items[0]).toMatchObject({ product_name: alias, transaction_type: kind, unit });
+      const master = kind === "เบิก" ? [] : [issue(canonical, unit)];
+      expect(validate(parsed, master).reconciliation).toEqual([]);
+      if (kind !== "เบิก") {
+        expect(validate(parseWeighSession(textFor(canonical, unit, command), DATE), [issue(alias, enteredUnit)]).reconciliation)
+          .toEqual([]);
+      }
+
+      const db = new FinalizerDouble({
+        pending_session_ingest: [{
+          session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "synthetic-reviewed-produce",
+          line_timestamp_ms: 1000, raw_text: text,
+        }],
+        raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+        produce_transactions: master.map(row => ({ ...row, accountability_round_id: ROUND_ID })),
+        daily_summaries: [],
+        produce_entry_validation_reviews: [],
+      });
+      expect((await finalizePendingGeneration(db as never, snapshot(text), async () => ({}))).status).toBe("finalized");
+      const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+      expect(call.args.p_items).toMatchObject([{ product_name: canonical, transaction_type: kind, unit, quantity: 2, price_per_unit: 23 }]);
+      const receipt = String((call.args.p_session as Row).notification_payload);
+      expect(receipt).toContain(`${section}\n1. ${canonical}`);
+      expect(receipt).toContain(`${alias} → ${canonical}`);
+      expect(receipt).toContain(`${total}: 46.00 บาท`);
+      expect(db.rpcCalls.some(entry => entry.name === "upsert_data_quality_issues")).toBe(false);
+    }
+
+    const wrongIssue = parseWeighSession(textFor(alias, "ถุง", "เบิก"), DATE);
+    expect(validate(wrongIssue).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "unknown_product_vocabulary", productName: alias }));
+    for (const command of ["ชั่งคืน", "คืนเสีย"] as const) {
+      const wrongReturn = parseWeighSession(textFor(alias, "ถุง", command), DATE);
+      expect(validate(wrongReturn, [issue(canonical, "ถุง")]).reconciliation)
+        .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: alias }));
+    }
+    const nearName = `${alias}พิเศษ`;
+    expect(validate(parseWeighSession(textFor(nearName, unit, "ชั่งคืน"), DATE), [issue(canonical, unit)]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: nearName }));
+    expect(canonicalProduceProductIdentity(alias, unit)).toBe(alias);
+  });
+
+  it("keeps registered purple cabbage separate from ordinary cabbage and other units", async () => {
+    const purple = "กะหล่ำปลีม่วง";
+    expect(approvedProductCode("กะหล่ำปลี")).toBe("ผ09");
+    expect(canonicalProduceProductIdentity("กะหล่ำปลี", "หัว")).toBe("กะหล่ำปลี");
+    for (const kind of ["ชั่งคืน", "คืนเสีย"] as const) {
+      const parsed = parseWeighSession(textFor(purple, "หัว", kind), DATE);
+      expect(validate(parsed, [issue("กะหล่ำปลี", "หัว")]).reconciliation)
+        .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: purple }));
+    }
+    expect(resolveProduceCategory(purple, undefined, "หัว")).toBe("ผ");
+    expect(resolveProduceCategory(purple, undefined, "โล")).toBe("uncategorized");
+    expect(validate(parseWeighSession(textFor(purple, "โล", "เบิก"), DATE)).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "unknown_product_vocabulary", productName: purple }));
+
+    const byCode = textFor("ผ149", "หัว", "เบิก");
+    const db = new FinalizerDouble({
+      pending_session_ingest: [{
+        session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "synthetic-purple-code",
+        line_timestamp_ms: 1000, raw_text: byCode,
+      }],
+      raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+      produce_transactions: [],
+      daily_summaries: [],
+      produce_entry_validation_reviews: [],
+    });
+    expect((await finalizePendingGeneration(db as never, snapshot(byCode), async () => ({}))).status).toBe("finalized");
+    const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+    expect(call.args.p_items).toMatchObject([{ product_name: purple, unit: "หัว", quantity: 2, price_per_unit: 23 }]);
+    expect(String((call.args.p_session as Row).notification_payload)).toContain(`🥬 ผัก
+1. ${purple}`);
+  });
+});
+
+describe("twenty reviewed follow-up entries through LINE intake", () => {
+  const documents = [
+    { command: "เบิก", kind: "เบิก", total: "รวมเบิก" },
+    { command: "ชั่งคืน", kind: "คืน", total: "รวมคืน" },
+    { command: "คืนเสีย", kind: "คืนเสีย", total: "รวมเสีย" },
+  ] as const;
+  type Command = typeof documents[number]["command"];
+  const textFor = (name: string, unit: string, command: Command) =>
+    [`ผู้ทดสอบ-ตลาดสมมติ ${command} 6/10/2569`, `1.${name} 41บาท`, `2${unit}`, `จบรายการ${command}`].join("\n");
+  const issue = (name: string, unit: string): RoundMasterRow =>
+    ({ product_name: name, unit, quantity: 8, price_per_unit: 41, transaction_type: "เบิก" });
+
+  async function finalize(text: string, roundRows: RoundMasterRow[]) {
+    const db = new FinalizerDouble({
+      pending_session_ingest: [{
+        session_key: SESSION_KEY, session_generation: GENERATION, line_event_id: "synthetic-catalog-followup",
+        line_timestamp_ms: 1000, raw_text: text,
+      }],
+      raw_messages: [{ id: "raw-close-1", line_event_id: "close-event-1" }],
+      produce_transactions: roundRows.map(row => ({ ...row, accountability_round_id: ROUND_ID })),
+      daily_summaries: [],
+      produce_entry_validation_reviews: [],
+    });
+    expect((await finalizePendingGeneration(db as never, snapshot(text), async () => ({}))).status).toBe("finalized");
+    const call = db.rpcCalls.find(entry => entry.name === "try_finalize_pending_generation")!;
+    return { items: call.args.p_items, receipt: String((call.args.p_session as Row).notification_payload) };
+  }
+
+  const products = [
+    ["สาลึ่", "สาลี่", "ม50", "ลูก", "สาลี่หิมะ"],
+    ["ฝรุั่ง", "ฝรั่ง", "ม18", "โล", "ฝรั่งกิมจู"],
+    ["กล้วยหักมุก", "กล้วยหักมุก", "ม105", "หวี", "กล้วยหอม"],
+    ["กนะชายซอย", "กระชายซอย", "ผ03", "แพค", "กระชาย"],
+    ["บอคเคอรี่", "บรอกโคลี", "ผ49", "หัว", "กะหล่ำดอก"],
+    ["แตงกวายึ่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
+    ["มะระขึ้นก", "มะระขี้นก", "ผ80", "แพค", "มะระจีน"],
+    ["มพเขือยาวม่วง", "มะเขือยาวม่วง", "ผ76", "แพค", "มะเขือยาวเขียว"],
+    ["ผักกาดขาวกำ", "ผักกาดขาวกำ", "ผ150", "กำ", "ผักกาดขาว"],
+    ["เต้าหุ้แผ่น", "เต้าหู้แผ่น", "ผ151", "แผ่น", "เต้าหู้หลอด"],
+    ["เต้าหุ้หลอด", "เต้าหู้หลอด", "ผ152", "หลอด", "เต้าหู้พวง"],
+    ["เต้าหุ้พวง", "เต้าหู้พวง", "ผ153", "พวง", "เต้าหู้แผ่น"],
+    ["พริกแห้งทอด", "พริกแห้งทอด", "ผ154", "แพค", "พริกแห้ง"],
+    ["แตงโมอ่อน", "แตงโมอ่อน", "ผ155", "แพค", "แตงโม"],
+    ["มะเขือเล็กรวม", "มะเขือเล็กรวม", "ผ156", "แพค", "มะเขือเทศเล็ก"],
+    ["ข่า", "ข่า", "ผ157", "แพค", "ข่าอ่อน"],
+    ["พริกขี้หนู", "พริกขี้หนู", "ผ158", "แพค", "พริกสวน"],
+    ["หน่อไม้ต้มเหลือง", "หน่อไม้ต้มเหลือง", "ผ159", "ถุง", "หน่อไม้ต้มเหลืองกลม"],
+    ["พริกชีฟ้่า", "พริกชีฟ้า", "ผ160", "แพค", "พริกชีฟ้าแดง"],
+    ["ดอกผักปลัง", "ดอกผักปลัง", "ผ161", "โล", "ผักปลัง"],
+  ] as const;
+
+  it.each(products)("resolves %s to %s (%s) in %s and keeps %s separate", async (typed, name, code, unit, otherName) => {
+    expect(approvedProductCode(name)).toBe(code);
+    const enteredUnit = unit === "โล" ? "กก" : unit === "แพค" ? "แพ็ค" : unit;
+    const category = code.startsWith("ม") ? "🍉 ผลไม้" : "🥬 ผัก";
+    for (const { command, kind, total } of documents) {
+      const text = textFor(typed, enteredUnit, command);
+      const parsed = parseWeighSession(text, DATE);
+      expect(parsed.items[0]).toMatchObject({ product_name: typed, transaction_type: kind, unit });
+      const roundRows = kind === "เบิก" ? [] : [issue(name, unit)];
+      expect(validate(parsed, roundRows).reconciliation).toEqual([]);
+      if (kind !== "เบิก") {
+        expect(validate(parseWeighSession(textFor(name, unit, command), DATE), [issue(typed, enteredUnit)]).reconciliation)
+          .toEqual([]);
+        expect(validate(parsed, [issue(otherName, unit)]).reconciliation)
+          .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: typed }));
+      }
+      const finalized = await finalize(text, roundRows);
+      expect(finalized.items).toMatchObject([{ product_name: name, transaction_type: kind, unit, quantity: 2, price_per_unit: 41 }]);
+      expect(finalized.receipt).toContain(`${category}\n1. ${name}`);
+      expect(finalized.receipt).toContain(`${total}: 82.00 บาท`);
+      if (typed !== name) expect(finalized.receipt).toContain(`${typed} → ${name}`);
+    }
+
+    const wrongUnit = "อัน";
+    const wrongIssue = parseWeighSession(textFor(typed, wrongUnit, "เบิก"), DATE);
+    expect(validate(wrongIssue).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "unknown_product_vocabulary", productName: typed }));
+    const wrongReturn = parseWeighSession(textFor(typed, wrongUnit, "คืนเสีย"), DATE);
+    const mismatch = typed === name || name.startsWith("เต้าหู้") ? "unit_not_withdrawn" : "product_not_withdrawn";
+    expect(validate(wrongReturn, [issue(name, unit)]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: mismatch, productName: typed }));
+    expect(canonicalProduceIntakeIdentity(`${typed}พิเศษ`, unit)).toBe(`${typed}พิเศษ`);
+  });
+
+  it.each([
+    ["เต้าหุ้แผ่น", "เต้าหู้แผ่น", "ถุง"],
+    ["เต้าหุ้หลอด", "เต้าหู้หลอด", "อัน"],
+  ])("corrects %s while retaining the actual wrong unit", async (typed, canonical, unit) => {
+    const result = await finalize(textFor(typed, unit, "เบิก"), []);
+    expect(result.items).toMatchObject([{ product_name: canonical, unit, quantity: 2, price_per_unit: 41 }]);
+    expect(result.receipt).toContain(`${typed} → ${canonical}`);
+    expect(result.receipt).toContain("ไม่จัดหมวด");
+    expect(result.receipt).toContain("รวมเบิก: 82.00 บาท");
+  });
+
+  it("accepts the new Hak Muk banana code while leaving the withdrawn draft code unused", async () => {
+    const result = await finalize(textFor("ม105", "หวี", "เบิก"), []);
+    expect(result.items).toMatchObject([{ product_name: "กล้วยหักมุก", unit: "หวี" }]);
+    expect(approvedProductCode("กล้วยน้ำว้า")).toBe("ม02");
+    expect(approvedProductCode("กล้วยหอม")).toBe("ม03");
+    const ordinary = parseWeighSession(textFor("กล้วยหักมุก", "หวี", "ชั่งคืน"), DATE);
+    expect(validate(ordinary, [issue("กล้วยน้ำว้า", "หวี")]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+    expect(getWeighSessionFinalizationErrors(parseWeighSession(textFor("ม104", "หวี", "เบิก"), DATE))).not.toEqual([]);
   });
 });

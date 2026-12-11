@@ -32,7 +32,7 @@ import {
   resolveUnitQuantity,
 } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName } from "@/lib/summary/remaining-fruit";
-import { isRecognizedBaggedPineapple, isGoldenMelonUnitMismatch, isRecognizedJukOrange } from "./product-code/category";
+import { isRecognizedBaggedPineapple, isGoldenMelonUnitMismatch, isReviewedCatalogUnitMismatch, isRecognizedJukOrange } from "./product-code/category";
 import { isReviewedFieldSpelling, reviewedMatchingSpellingForUnit } from "./approved-product-spellings";
 import { baseTransactionType } from "@/lib/summary/transactions";
 import {
@@ -500,7 +500,7 @@ function vocabularyExceptions(parsed: WeighSession): ProduceValidationReconcilia
     // so the operator is not asked to vouch for a name the round already
     // treats as แอปเปิ้ล. The suggestion list still describes what they typed.
     const identity = canonicalProduceIntakeIdentity(name, item.unit);
-    if (!isGoldenMelonUnitMismatch(identity, item.unit)
+    if (!isGoldenMelonUnitMismatch(identity, item.unit) && !isReviewedCatalogUnitMismatch(identity, item.unit)
       && (isApprovedProductName(identity) || isReviewedFieldSpelling(identity, item.unit))) continue;
     exceptions.push({
       kind: "unknown_product_vocabulary",
