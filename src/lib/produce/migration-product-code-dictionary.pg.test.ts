@@ -84,6 +84,11 @@ const GOLDEN_MELON_MIGRATION = join(ROOT, "supabase", "migrations", "20261208120
 const PURPLE_CABBAGE_MIGRATION = join(ROOT, "supabase", "migrations", "20261211130910_produce_product_dictionary_add_purple_cabbage.sql");
 const HAK_MUK_BANANA_MIGRATION = join(ROOT, "supabase", "migrations", "20261211132355_produce_product_dictionary_add_hak_muk_banana.sql");
 const REVIEWED_INGREDIENTS_MIGRATION = join(ROOT, "supabase", "migrations", "20261211132356_produce_product_dictionary_add_reviewed_vegetable_ingredients.sql");
+const REVIEWED_VEGETABLES_MIGRATION = join(ROOT, "supabase", "migrations", "20261212233904_produce_product_dictionary_add_reviewed_vegetables.sql");
+const HONSHIMEJI_MIGRATION = join(ROOT, "supabase", "migrations", "20261212233909_produce_product_dictionary_add_honshimeji.sql");
+const DEC13_DRIED_GOODS_MIGRATION = join(ROOT, "supabase", "migrations", "20261213174642_produce_product_dictionary_add_dec13_dried_goods.sql");
+const DEC13_MUSHROOM_MIGRATION = join(ROOT, "supabase", "migrations", "20261213174637_produce_product_dictionary_add_dec13_mushroom.sql");
+const DEC13_VEGETABLES_MIGRATION = join(ROOT, "supabase", "migrations", "20261213174632_produce_product_dictionary_add_dec13_vegetables.sql");
 const MARKET_VEGETABLE_SKUS_MIGRATION = join(
   ROOT, "supabase", "migrations", "20260909030000_produce_product_dictionary_add_market_vegetable_skus.sql",
 );
@@ -196,6 +201,11 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
     await apply(PURPLE_CABBAGE_MIGRATION);
     await apply(HAK_MUK_BANANA_MIGRATION);
     await apply(REVIEWED_INGREDIENTS_MIGRATION);
+    await apply(REVIEWED_VEGETABLES_MIGRATION);
+    await apply(HONSHIMEJI_MIGRATION);
+    await apply(DEC13_DRIED_GOODS_MIGRATION);
+    await apply(DEC13_MUSHROOM_MIGRATION);
+    await apply(DEC13_VEGETABLES_MIGRATION);
   });
 
   afterAll(async () => {
@@ -205,11 +215,11 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
 
   // ── The seed is the approved dictionary ───────────────────────────────────
 
-  test("seeds exactly the 342 approved codes including the reviewed additions, all enabled", async () => {
-    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("342");
+  test("seeds exactly the 350 approved codes including the reviewed additions, all enabled", async () => {
+    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("350");
     expect(await scalar(
       "SELECT count(*)::text FROM public.produce_product_codes WHERE code_enabled",
-    )).toBe("342");
+    )).toBe("350");
   });
 
   test("keeps the approved namespace ranges", async () => {
@@ -219,7 +229,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
         SELECT category_code, count(*) AS n
         FROM public.produce_product_codes GROUP BY category_code
       ) t`);
-    expect(rows).toBe("ท=27,ป=37,ผ=161,พ=7,ม=104,ห=6");
+    expect(rows).toBe("ท=27,ป=38,ผ=166,พ=7,ม=104,ห=8");
   });
 
   test("stores the canonical name of every code exactly as approved", async () => {
@@ -246,6 +256,8 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
       ["ม99", "ส้มจีน"], ["ม100", "ส้มสายน้ำผึ้ง"],
       ["ม101", "กล้วยเล็บมือนาง"], ["ม102", "มะขามป้อม"], ["ม103", "แตงสีทอง"],
       ["ผ09", "กะหล่ำปลี"], ["ผ149", "กะหล่ำปลีม่วง"], ["ผ129", "มะเขือม่วง"], ["ป37", "ปลาทู"],
+      ["ผ165", "ผัดกาดดำ"], ["ผ166", "แตงญี่ปุ่น"], ["ห08", "เห็ดแพค"], ["ป38", "แคบหมู"],
+      ["ผ162", "ข้าวโพด"], ["ผ163", "มะระลูก"], ["ผ164", "ดอกสลิด"], ["ห07", "เห็ดฮิเมจิ"],
       ["ท26", "ภูเขาไฟลูกค้าเคลม"], ["ห04", "เห็ดออรินจิ"], ["พ07", "มะระถุง"],
     ]) {
       expect(await scalar(
@@ -261,7 +273,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
       "DELETE FROM public.produce_product_codes WHERE product_code = 'ม02'",
     );
     expect(error).toContain("must not be deleted");
-    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("342");
+    expect(await scalar("SELECT count(*)::text FROM public.produce_product_codes")).toBe("350");
   });
 
   test("refuses to repoint a code at a different product", async () => {
@@ -364,6 +376,11 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
     await apply(PURPLE_CABBAGE_MIGRATION);
     await apply(HAK_MUK_BANANA_MIGRATION);
     await apply(REVIEWED_INGREDIENTS_MIGRATION);
+    await apply(REVIEWED_VEGETABLES_MIGRATION);
+    await apply(HONSHIMEJI_MIGRATION);
+    await apply(DEC13_DRIED_GOODS_MIGRATION);
+    await apply(DEC13_MUSHROOM_MIGRATION);
+    await apply(DEC13_VEGETABLES_MIGRATION);
     expect(await scalar(snapshot)).toBe(before);
   });
 
@@ -385,7 +402,7 @@ describe.skipIf(!pgAvailable)("Produce Product Code Dictionary on PostgreSQL 17"
 
 const CATALOG_EXTENSION_CODES = new Set([
   "ม99", "ม100", "ม101", "ม102", "ม103", "ม105",
-  ...Array.from({ length: 13 }, (_, i) => `ผ${149 + i}`),
+  ...Array.from({ length: 18 }, (_, i) => `ผ${149 + i}`), "ห07", "ห08", "ป38",
 ]);
 const CATALOG_SNAPSHOT = "SELECT jsonb_agg(to_jsonb(p) ORDER BY product_code)::text FROM public.produce_product_codes p";
 
@@ -497,6 +514,36 @@ describe.skipIf(!pgAvailable)("follow-up catalog registration guards on disposab
       await apply(OCT16_FRUIT_MIGRATION, database);
       await apply(GOLDEN_MELON_MIGRATION, database);
       await apply(PURPLE_CABBAGE_MIGRATION, database);
+      expect((await run(`INSERT INTO public.produce_product_codes VALUES ${inserted}`, database)).code).toBe(0);
+      const before = await scalar(CATALOG_SNAPSHOT, database);
+      const result = await run(readFileSync(migration, "utf8"), database);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain(error);
+      expect(await scalar(CATALOG_SNAPSHOT, database)).toBe(before);
+    });
+  });
+});
+
+describe.skipIf(!pgAvailable)("reviewed vegetable and mushroom registration guards", () => {
+  test.each([
+    [REVIEWED_VEGETABLES_MIGRATION, "('ผ163','ผ','ผัก / สมุนไพร / เครื่องประกอบอาหาร','ผักตัวอย่าง',false)", "code collision"],
+    [REVIEWED_VEGETABLES_MIGRATION, "('ผ999','ผ','ผัก / สมุนไพร / เครื่องประกอบอาหาร',' มะระลูก ',true)", "another code"],
+    [HONSHIMEJI_MIGRATION, "('ห07','ห','เห็ด','เห็ดตัวอย่าง',false)", "code collision"],
+    [HONSHIMEJI_MIGRATION, "('ห99','ห','เห็ด',' เห็ดฮิเมจิ ',true)", "another code"],
+    [DEC13_VEGETABLES_MIGRATION, "('ผ166','ผ','ผัก / สมุนไพร / เครื่องประกอบอาหาร','สินค้าตัวอย่าง',false)", "code collision"],
+    [DEC13_VEGETABLES_MIGRATION, "('ผ999','ผ','ผัก / สมุนไพร / เครื่องประกอบอาหาร',' แตงญี่ปุ่น ',true)", "another code"],
+    [DEC13_MUSHROOM_MIGRATION, "('ห08','ห','เห็ด','สินค้าตัวอย่าง',false)", "code collision"],
+    [DEC13_MUSHROOM_MIGRATION, "('ห99','ห','เห็ด',' เห็ดแพค ',true)", "another code"],
+    [DEC13_DRIED_GOODS_MIGRATION, "('ป38','ป','ปลา / อาหารแห้ง / ของแห้ง','สินค้าตัวอย่าง',false)", "code collision"],
+    [DEC13_DRIED_GOODS_MIGRATION, "('ป99','ป','ปลา / อาหารแห้ง / ของแห้ง',' แคบหมู ',true)", "another code"],
+  ])("aborts atomically on %s with conflicting row %s", async (migration, inserted, error) => {
+    await withCatalogBaseline("", async (database) => {
+      await apply(OCT16_FRUIT_MIGRATION, database);
+      await apply(GOLDEN_MELON_MIGRATION, database);
+      await apply(PURPLE_CABBAGE_MIGRATION, database);
+      await apply(REVIEWED_INGREDIENTS_MIGRATION, database);
+      if (migration === DEC13_VEGETABLES_MIGRATION) await apply(REVIEWED_VEGETABLES_MIGRATION, database);
+      if (migration === DEC13_MUSHROOM_MIGRATION) await apply(HONSHIMEJI_MIGRATION, database);
       expect((await run(`INSERT INTO public.produce_product_codes VALUES ${inserted}`, database)).code).toBe(0);
       const before = await scalar(CATALOG_SNAPSHOT, database);
       const result = await run(readFileSync(migration, "utf8"), database);
