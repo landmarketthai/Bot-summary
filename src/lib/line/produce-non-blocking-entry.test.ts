@@ -14,6 +14,7 @@ import { parseWeighSession, getWeighSessionFinalizationErrors } from "@/lib/pars
 import type { WeighSession } from "@/lib/parsers/weigh-session/types";
 import { validateProduceEntry, type RoundMasterRow } from "@/lib/produce/entry-validation";
 import { approvedProductCode, canonicalProduceIntakeIdentity, canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
+import { reportCategoryHeading } from "@/lib/produce/product-code/category";
 import { resolveProduceCategory } from "@/lib/summary/produce-category-totals";
 import { exactLineTotalScaled, scaledToBaht } from "@/lib/produce/exact-line-total";
 
@@ -1041,7 +1042,7 @@ describe("reviewed unit-scoped spellings for withdrawals and both kinds of retur
   });
 });
 
-describe("twenty reviewed follow-up entries through LINE intake", () => {
+describe("reviewed catalog entries and unit-bound aliases through LINE intake", () => {
   const documents = [
     { command: "เบิก", kind: "เบิก", total: "รวมเบิก" },
     { command: "ชั่งคืน", kind: "คืน", total: "รวมคืน" },
@@ -1076,6 +1077,7 @@ describe("twenty reviewed follow-up entries through LINE intake", () => {
     ["กนะชายซอย", "กระชายซอย", "ผ03", "แพค", "กระชาย"],
     ["บอคเคอรี่", "บรอกโคลี", "ผ49", "หัว", "กะหล่ำดอก"],
     ["แตงกวายึ่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
+    ["แตงกวายี่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
     ["มะระขึ้นก", "มะระขี้นก", "ผ80", "แพค", "มะระจีน"],
     ["มพเขือยาวม่วง", "มะเขือยาวม่วง", "ผ76", "แพค", "มะเขือยาวเขียว"],
     ["ผักกาดขาวกำ", "ผักกาดขาวกำ", "ผ150", "กำ", "ผักกาดขาว"],
@@ -1090,12 +1092,36 @@ describe("twenty reviewed follow-up entries through LINE intake", () => {
     ["หน่อไม้ต้มเหลือง", "หน่อไม้ต้มเหลือง", "ผ159", "ถุง", "หน่อไม้ต้มเหลืองกลม"],
     ["พริกชีฟ้่า", "พริกชีฟ้า", "ผ160", "แพค", "พริกชีฟ้าแดง"],
     ["ดอกผักปลัง", "ดอกผักปลัง", "ผ161", "โล", "ผักปลัง"],
+    ["กล่วยไข่", "กล้วยไข่", "ม01", "หวี", "กล้วยหอม"],
+    ["กล่วยน้ำหว้า", "กล้วยน้ำว้า", "ม02", "หวี", "กล้วยหักมุก"],
+    ["โหระพา", "ใบโหระพา", "ผ103", "กำ", "ใบแมงลัก"],
+    ["ใบสะระแหน่", "สะระแหน่", "ผ104", "กำ", "ใบโหระพา"],
+    ["สลัดคอตใบนิีม", "สลัดคอตนิ่ม", "ผ128", "หัว", "สลัดคอตใบแข็ง"],
+    ["ข่าวคั่ว", "ข้าวคั่ว", "ผ118", "ถุง", "ข้าวสาร"],
+    ["แกัวขมิ้น", "มะม่วงแก้วขมิ้น", "ม72", "โล", "แก้วมังกรแดง"],
+    ["สาลีี", "สาลี่", "ม50", "ลูก", "สาลี่หิมะ"],
+    ["ส้มสายน้ำผึ่ง", "ส้มสายน้ำผึ้ง", "ม100", "โล", "ส้มจีน"],
+    ["กล้วยน้ำห้วา", "กล้วยน้ำว้า", "ม02", "หวี", "กล้วยหักมุก"],
+    ["ใบตั่งโอ้", "ใบตั้งโอ๋", "ผ99", "กำ", "ใบคื่นช่าย"],
+    ["กะหลำ่ปลี", "กะหล่ำปลี", "ผ09", "หัว", "กะหล่ำปลีม่วง"],
+    ["พรืกแห้ง", "พริกแห้ง", "ผ113", "ถุง", "พริกแห้งทอด"],
+    ["ข้าวโพด", "ข้าวโพด", "ผ162", "แพค", "ข้าวโพดอ่อน"],
+    ["เห็ดฮิเมจิ", "เห็ดฮิเมจิ", "ห07", "แพค", "เห็ดเข็มทอง"],
+    ["มะระลูก", "มะระลูก", "ผ163", "ลูก", "มะระลูกใหญ่"],
+    ["ดอกสลิด", "ดอกสลิด", "ผ164", "โล", "ดอกขจร"],
+    ["เห็ดแพค", "เห็ดแพค", "ห08", "แพค", "เห็ดฮิเมจิ"],
+    ["แคบหมู", "แคบหมู", "ป38", "ถุง", "พริกแห้ง"],
+    ["ผัดกาดดำ", "ผัดกาดดำ", "ผ165", "กำ", "ผักกาดขาวกำ"],
+    ["ผักกาดกำ", "ผัดกาดดำ", "ผ165", "กำ", "ผักกาดขาวกำ"],
+    ["แตงญี่ปุ่น", "แตงญี่ปุ่น", "ผ166", "แพค", "แตงกวาญี่ปุ่น"],
+    ["แตงยี่ปุ่น", "แตงญี่ปุ่น", "ผ166", "แพค", "แตงกวาญี่ปุ่น"],
   ] as const;
 
   it.each(products)("resolves %s to %s (%s) in %s and keeps %s separate", async (typed, name, code, unit, otherName) => {
     expect(approvedProductCode(name)).toBe(code);
     const enteredUnit = unit === "โล" ? "กก" : unit === "แพค" ? "แพ็ค" : unit;
-    const category = code.startsWith("ม") ? "🍉 ผลไม้" : "🥬 ผัก";
+    const categoryCode = code[0] as "ม" | "ผ" | "ห" | "ป";
+    const category = reportCategoryHeading(categoryCode);
     for (const { command, kind, total } of documents) {
       const text = textFor(typed, enteredUnit, command);
       const parsed = parseWeighSession(text, DATE);
@@ -1115,7 +1141,7 @@ describe("twenty reviewed follow-up entries through LINE intake", () => {
       if (typed !== name) expect(finalized.receipt).toContain(`${typed} → ${name}`);
     }
 
-    const wrongUnit = "อัน";
+    const wrongUnit = "ขวด";
     const wrongIssue = parseWeighSession(textFor(typed, wrongUnit, "เบิก"), DATE);
     expect(validate(wrongIssue).reconciliation)
       .toContainEqual(expect.objectContaining({ kind: "unknown_product_vocabulary", productName: typed }));
@@ -1127,14 +1153,102 @@ describe("twenty reviewed follow-up entries through LINE intake", () => {
   });
 
   it.each([
-    ["เต้าหุ้แผ่น", "เต้าหู้แผ่น", "ถุง"],
-    ["เต้าหุ้หลอด", "เต้าหู้หลอด", "อัน"],
+    ["สาลีี", "โล"],
+    ["ส้มสายน้ำผึ่ง", "ลูก"],
+    ["กล้วยน้ำห้วา", "เครือ"],
+  ])("keeps %s unresolved in the finalized LINE receipt for unit %s", async (typed, unit) => {
+    const result = await finalize(textFor(typed, unit, "เบิก"), []);
+    expect(result.items).toMatchObject([{ product_name: typed, unit, quantity: 2, price_per_unit: 41 }]);
+    expect(result.receipt).toContain(`❓ ไม่จัดหมวด\n1. ${typed}`);
+  });
+
+  it.each([
+    ["ใบตั่งโอ้", "ใบตั้งโอ๋", "กำ", "โล"],
+    ["กะหลำ่ปลี", "กะหล่ำปลี", "หัว", "กำ"],
+    ["พรืกแห้ง", "พริกแห้ง", "ถุง", "แพค"],
+    ["ผักกาดกำ", "ผัดกาดดำ", "กำ", "หัว"],
+    ["แตงยี่ปุ่น", "แตงญี่ปุ่น", "แพค", "ถุง"],
+  ])("keeps %s unclassified and unpaired in LINE outside its reviewed unit", async (typed, canonical, approvedUnit, wrongUnit) => {
+    for (const { command, kind, total } of documents) {
+      const text = textFor(typed, wrongUnit, command);
+      const roundRows = kind === "เบิก" ? [] : [issue(canonical, approvedUnit), issue(canonical, wrongUnit)];
+      const result = await finalize(text, roundRows);
+      expect(result.items).toMatchObject([{ product_name: typed, transaction_type: kind, unit: wrongUnit, quantity: 2, price_per_unit: 41 }]);
+      expect(result.receipt).toContain(`❓ ไม่จัดหมวด\n1. ${typed}`);
+      expect(result.receipt).toContain(`${total}: 82.00 บาท`);
+      if (kind !== "เบิก") {
+        expect(validate(parseWeighSession(text, DATE), roundRows).reconciliation)
+          .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+      }
+    }
+  });
+
+  it("keeps the registered Japanese cucumber in the LINE vegetable receipt", async () => {
+    const name = "แตงกวาญี่ปุ่น";
+    const text = textFor(name, "แพ็ค", "ชั่งคืน");
+    expect(approvedProductCode(name)).toBe("ผ38");
+    expect(canonicalProduceIntakeIdentity("แตงกวายี่ปุ่น", "ถุง")).toBe("แตงกวายี่ปุ่น");
+    expect(resolveProduceCategory(name, undefined, "แพค")).toBe("ผ");
+    const alias = parseWeighSession(textFor("แตงกวายี่ปุ่น", "แพค", "ชั่งคืน"), DATE);
+    expect(validate(alias, [issue("แตงญี่ปุ่น", "แพค")]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+    const roundRows = [issue(name, "แพค")];
+    expect(validate(parseWeighSession(text, DATE), roundRows).reconciliation).toEqual([]);
+    const result = await finalize(text, roundRows);
+    expect(result.items).toMatchObject([{ product_name: name, unit: "แพค", quantity: 2, price_per_unit: 41 }]);
+    expect(result.receipt).toContain(`🥬 ผัก\n1. ${name}`);
+    expect(result.receipt).not.toContain("ไม่จัดหมวด");
+  });
+
+  it.each([
+    ["เต้าหุ้แผ่น", "เต้าหู้แผ่น", "แพค"],
+    ["เต้าหุ้หลอด", "เต้าหู้หลอด", "ขวด"],
   ])("corrects %s while retaining the actual wrong unit", async (typed, canonical, unit) => {
     const result = await finalize(textFor(typed, unit, "เบิก"), []);
     expect(result.items).toMatchObject([{ product_name: canonical, unit, quantity: 2, price_per_unit: 41 }]);
     expect(result.receipt).toContain(`${typed} → ${canonical}`);
     expect(result.receipt).toContain("ไม่จัดหมวด");
     expect(result.receipt).toContain("รวมเบิก: 82.00 บาท");
+  });
+
+  it.each([
+    ["ผ151", "เต้าหุ้แผ่น", "เต้าหู้แผ่น", "แผ่น", "ถุง"],
+    ["ผ152", "เต้าหุ้หลอด", "เต้าหู้หลอด", "หลอด", "อัน"],
+  ])("uses the same product code %s for both approved units without pairing them", async (code, alias, name, firstUnit, secondUnit) => {
+    for (const [unit, otherUnit] of [[firstUnit, secondUnit], [secondUnit, firstUnit]]) {
+      for (const { command, kind, total } of documents) {
+        const text = textFor(kind === "เบิก" ? code : alias, unit, command);
+        const parsed = parseWeighSession(text, DATE);
+        const roundRows = kind === "เบิก" ? [] : [issue(name, unit)];
+        expect(validate(parsed, roundRows).reconciliation).toEqual([]);
+        if (kind !== "เบิก") {
+          expect(validate(parsed, [issue(name, otherUnit)]).reconciliation)
+            .toContainEqual(expect.objectContaining({ kind: "unit_not_withdrawn" }));
+        }
+        const result = await finalize(text, roundRows);
+        expect(result.items).toMatchObject([{ product_name: name, transaction_type: kind, unit, quantity: 2, price_per_unit: 41 }]);
+        expect(result.receipt).toContain(`🥬 ผัก\n1. ${name}`);
+        expect(result.receipt).toContain(`${total}: 82.00 บาท`);
+      }
+    }
+  });
+
+  it("keeps ผักกาดหัว in review and does not pair it with หัวไชเท้า", async () => {
+    const name = "ผักกาดหัว";
+    const withdrawal = textFor(name, "หัว", "เบิก");
+    expect(validate(parseWeighSession(withdrawal, DATE)).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "unknown_product_vocabulary", productName: name }));
+    const result = await finalize(withdrawal, []);
+    expect(result.items).toMatchObject([{ product_name: name, unit: "หัว" }]);
+    expect(result.receipt).toContain(`ไม่จัดหมวด\n1. ${name}`);
+    expect(validate(parseWeighSession(textFor(name, "หัว", "ชั่งคืน"), DATE), [issue("หัวไชเท้า", "หัว")]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+  });
+
+  it("does not pair มะระลูก with plain มะระ even if the units agree", () => {
+    const returned = parseWeighSession(textFor("มะระลูก", "ลูก", "ชั่งคืน"), DATE);
+    expect(validate(returned, [issue("มะระ", "ลูก")]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
   });
 
   it("accepts the new Hak Muk banana code while leaving the withdrawn draft code unused", async () => {

@@ -75,6 +75,11 @@ const GOLDEN_MELON_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "m
 const PURPLE_CABBAGE_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261211130910_produce_product_dictionary_add_purple_cabbage.sql");
 const HAK_MUK_BANANA_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261211132355_produce_product_dictionary_add_hak_muk_banana.sql");
 const REVIEWED_INGREDIENTS_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261211132356_produce_product_dictionary_add_reviewed_vegetable_ingredients.sql");
+const REVIEWED_VEGETABLES_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261212233904_produce_product_dictionary_add_reviewed_vegetables.sql");
+const HONSHIMEJI_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261212233909_produce_product_dictionary_add_honshimeji.sql");
+const DEC13_DRIED_GOODS_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261213174642_produce_product_dictionary_add_dec13_dried_goods.sql");
+const DEC13_MUSHROOM_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261213174637_produce_product_dictionary_add_dec13_mushroom.sql");
+const DEC13_VEGETABLES_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261213174632_produce_product_dictionary_add_dec13_vegetables.sql");
 const MARKET_VEGETABLE_SKUS_MIGRATION = join(
   HERE, "..", "..", "..", "..",
   "supabase", "migrations", "20260909030000_produce_product_dictionary_add_market_vegetable_skus.sql",
@@ -204,6 +209,11 @@ const APPLIED_MIGRATIONS: AppliedMigration[] = [
   { file: PURPLE_CABBAGE_MIGRATION, insertAfterCode: "ผ148" },
   { file: HAK_MUK_BANANA_MIGRATION, insertAfterCode: "ม103" },
   { file: REVIEWED_INGREDIENTS_MIGRATION, insertAfterCode: "ผ149" },
+  { file: REVIEWED_VEGETABLES_MIGRATION, insertAfterCode: "ผ161" },
+  { file: HONSHIMEJI_MIGRATION, insertAfterCode: "ห06" },
+  { file: DEC13_DRIED_GOODS_MIGRATION, insertAfterCode: "ป37" },
+  { file: DEC13_MUSHROOM_MIGRATION, insertAfterCode: "ห07" },
+  { file: DEC13_VEGETABLES_MIGRATION, insertAfterCode: "ผ164" },
 ];
 
 /**
@@ -245,11 +255,11 @@ const moduleRows = (): Row[] =>
   }));
 
 describe("the approved dictionary is the source of truth", () => {
-  it("carries exactly the 342 approved codes", () => {
-    expect(PRODUCT_CODE_COUNT).toBe(342);
-    expect(PRODUCT_CODE_ENABLED_COUNT).toBe(342);
-    expect(PRODUCT_CODE_ENTRIES).toHaveLength(342);
-    expect(csvRows()).toHaveLength(342);
+  it("carries exactly the 350 approved codes", () => {
+    expect(PRODUCT_CODE_COUNT).toBe(350);
+    expect(PRODUCT_CODE_ENABLED_COUNT).toBe(350);
+    expect(PRODUCT_CODE_ENTRIES).toHaveLength(350);
+    expect(csvRows()).toHaveLength(350);
   });
 
   it("matches the CSV row for row, in the approved order and numbering", () => {
@@ -272,7 +282,7 @@ describe("the approved dictionary is the source of truth", () => {
       counts.set(entry.categoryCode, (counts.get(entry.categoryCode) ?? 0) + 1);
     }
     expect(Object.fromEntries(counts)).toEqual({
-      ม: 104, ผ: 161, ป: 37, ท: 27, ห: 6, พ: 7,
+      ม: 104, ผ: 166, ป: 38, ท: 27, ห: 8, พ: 7,
     });
   });
 
@@ -303,6 +313,7 @@ describe("real mappings from the approved CSV resolve", () => {
     ["ป01", "กะปิ"],
     ["ป36", "หอยเชลล์"],
     ["ป37", "ปลาทู"],
+    ["ป38", "แคบหมู"],
     ["ท01", "ทุเรียน"],
     ["ท26", "ภูเขาไฟลูกค้าเคลม"],
     ["ห01", "เห็ดนางฟ้า"],
@@ -320,10 +331,17 @@ describe("real mappings from the approved CSV resolve", () => {
     ["ผ152", "เต้าหู้หลอด"],
     ["ผ153", "เต้าหู้พวง"],
     ["ผ161", "ดอกผักปลัง"],
+    ["ผ162", "ข้าวโพด"],
+    ["ผ163", "มะระลูก"],
+    ["ผ164", "ดอกสลิด"],
+    ["ผ165", "ผัดกาดดำ"],
+    ["ผ166", "แตงญี่ปุ่น"],
     ["ท27", "ทุเรียนแพค"],
     ["ห04", "เห็ดออรินจิ"],
     ["ห05", "เห็ดหอม"],
     ["ห06", "เห็ดเข็มทอง"],
+    ["ห07", "เห็ดฮิเมจิ"],
+    ["ห08", "เห็ดแพค"],
     ["พ01", "ผลไม้กล่อง"],
     ["พ07", "มะระถุง"],
   ];
@@ -334,16 +352,16 @@ describe("real mappings from the approved CSV resolve", () => {
     });
   }
 
-  it("resolves codes past two digits — ผ runs to ผ161", () => {
+  it("resolves codes past two digits — ผ runs to ผ166", () => {
     expect(resolveProductCode("ผ100")).not.toBeNull();
-    expect(resolveProductCode("ผ161")).not.toBeNull();
+    expect(resolveProductCode("ผ166")).not.toBeNull();
   });
 });
 
 describe("unregistered codes do not resolve", () => {
   // Use the first code immediately past each currently issued namespace where
   // practical, plus distant examples, so future extensions fail loudly here.
-  for (const code of ["ม104", "ม999", "ผ162", "ผ999", "ป38", "ป99", "ท28", "ท99", "ห07", "ห99", "พ08", "พ99"]) {
+  for (const code of ["ม104", "ม999", "ผ167", "ผ999", "ป39", "ป99", "ท28", "ท99", "ห09", "ห99", "พ08", "พ99"]) {
     it(`${code} is unknown`, () => {
       expect(resolveProductCode(code)).toBeNull();
       expect(resolveItemLineProductCode(`${code} 50 บาท`)).toEqual({ kind: "unknown", code });
