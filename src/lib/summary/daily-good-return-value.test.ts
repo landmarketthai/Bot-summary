@@ -24,6 +24,46 @@ describe("daily good-return value", () => {
     expect(report.products[0]).toMatchObject({ quantity: 9, valuedQuantity: 9, unvaluedQuantity: 0, valueSatang: 38_000 });
   });
 
+  test.each([
+    ["เต้าหู้แผ่น", "แผ่น", "ถุง"],
+    ["เต้าหู้หลอด", "หลอด", "อัน"],
+  ])("keeps approved units and withdrawal evidence separate for %s", (product_name, firstUnit, secondUnit) => {
+    const firstWithdrawal = base({ product_name, unit: firstUnit, transaction_type: "เบิก", quantity: 5, price_per_unit: 11 });
+    const secondWithdrawal = base({ product_name, unit: secondUnit, transaction_type: "เบิก", quantity: 7, price_per_unit: 29 });
+    const firstReturn = base({ product_name, unit: firstUnit, quantity: 2 });
+    const secondReturn = base({ product_name, unit: secondUnit, quantity: 3 });
+    const damage = base({ product_name, unit: secondUnit, transaction_type: "คืนเสีย", quantity: 2 });
+    const both = buildDailyGoodReturnValueReport("2026-08-01", [firstWithdrawal, secondWithdrawal, firstReturn, secondReturn, damage]);
+    expect(both.products).toHaveLength(2);
+    expect(both.products).toEqual(expect.arrayContaining([
+      expect.objectContaining({ productName: product_name, unit: firstUnit, quantity: 2, valueSatang: 2_200 }),
+      expect.objectContaining({ productName: product_name, unit: secondUnit, quantity: 3, valueSatang: 8_700 }),
+    ]));
+    expect(both.anomalies).toEqual([]);
+    expect(goodReturnCategoryTotals(both.products)).toContainEqual(expect.objectContaining({ id: "ผ", confirmedSatang: 10_900 }));
+
+    const crossUnit = buildDailyGoodReturnValueReport("2026-08-01", [firstWithdrawal, secondReturn, damage]);
+    expect(crossUnit.products).toMatchObject([{ productName: product_name, unit: secondUnit, unvaluedQuantity: 3, valueSatang: 0 }]);
+    expect(crossUnit.anomalies).toMatchObject([{ unit: secondUnit, blockers: ["ไม่พบรายการเบิกที่ตรงกัน"] }]);
+  });
+
+  test("classifies distinct new items in the return report only for their approved units", () => {
+    const products = [
+      { product_name: "ข้าวโพด", unit: "แพค" },
+      { product_name: "เห็ดฮิเมจิ", unit: "แพค" },
+      { product_name: "มะระลูก", unit: "ลูก" },
+      { product_name: "ดอกสลิด", unit: "กก." },
+      { product_name: "เห็ดฮิเมจิ", unit: "ถุง" },
+    ];
+    const report = buildDailyGoodReturnValueReport("2026-08-01", products.flatMap(product => [
+      base({ ...product, transaction_type: "เบิก", quantity: 5, price_per_unit: 13 }), base({ ...product, quantity: 1 }),
+    ]));
+    const totals = Object.fromEntries(goodReturnCategoryTotals(report.products).map(row => [row.id, row]));
+    expect(totals.ผ).toMatchObject({ itemCount: 3, confirmedSatang: 3_900 });
+    expect(totals.ห).toMatchObject({ itemCount: 1, confirmedSatang: 1_300 });
+    expect(totals.uncategorized).toMatchObject({ itemCount: 1, confirmedSatang: 1_300 });
+  });
+
   test("fails closed for absent, conflicting, or structurally impossible withdrawal evidence", () => {
     const report = buildDailyGoodReturnValueReport("2026-08-01", [
       base({ product_name: "A", quantity: 3 }),

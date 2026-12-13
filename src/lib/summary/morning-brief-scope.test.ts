@@ -168,6 +168,29 @@ describe("market-scoped Morning Brief UAT (synthetic, no network)", () => {
     price_per_unit: price, basis_quantity: null, basis_unit: null, basis_price: null,
   });
 
+  test("the vegetable loader retains original tofu units without pairing them", async () => {
+    const rows = [
+      vegetableRow("sheet-issued", "เต้าหู้แผ่น", "เบิก", "แผ่น", 6, 19),
+      vegetableRow("sheet-returned", "เต้าหู้แผ่น", "คืน", "แผ่น", 2, 19),
+      vegetableRow("bag-returned", "เต้าหู้แผ่น", "คืน", "ถุง", 3, 19),
+      vegetableRow("tube-issued", "เต้าหู้หลอด", "เบิก", "หลอด", 7, 17),
+      vegetableRow("piece-issued", "เต้าหู้หลอด", "เบิก", "อัน", 4, 25),
+      vegetableRow("tube-returned", "เต้าหู้หลอด", "คืน", "หลอด", 3, 17),
+      vegetableRow("piece-returned", "เต้าหู้หลอด", "คืน", "อัน", 1, 25),
+      vegetableRow("piece-damaged", "เต้าหู้หลอด", "คืนเสีย", "อัน", 1, 25),
+    ];
+    const fixtures = scopeFixture({ withdrawal: false, goodReturn: false, extraRows: rows });
+    const report = await loadMorningBriefReport(fixtures.client, DATE, "vegetable");
+    expect(report.salesDetails).toHaveLength(4);
+    expect(report.salesDetails).toEqual(expect.arrayContaining([
+      expect.objectContaining({ productName: "เต้าหู้แผ่น", unit: "แผ่น", withdrawnQuantity: 6, goodReturnQuantity: 2, soldQuantity: 4 }),
+      expect.objectContaining({ productName: "เต้าหู้แผ่น", unit: "ถุง", goodReturnQuantity: 3, soldQuantity: null }),
+      expect.objectContaining({ productName: "เต้าหู้หลอด", unit: "หลอด", withdrawnQuantity: 7, goodReturnQuantity: 3, soldQuantity: 4 }),
+      expect.objectContaining({ productName: "เต้าหู้หลอด", unit: "อัน", withdrawnQuantity: 4, goodReturnQuantity: 1, soldQuantity: 2 }),
+    ]));
+    expect(report.documentTotals?.netSatang).toBe(13_700);
+  });
+
   test("the real vegetable loader matches both pack forms and adjusts only the authorized documentary net", async () => {
     const records = [
       vegetableRow("curry-issue", "ชุดแกงเปราะ", "เบิก", "ชุด", 5, 31),
