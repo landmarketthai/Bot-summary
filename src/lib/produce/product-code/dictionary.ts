@@ -289,6 +289,11 @@ const RAW: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
   ["ผ159","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","หน่อไม้ต้มเหลือง",true],
   ["ผ160","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","พริกชีฟ้า",true],
   ["ผ161","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ดอกผักปลัง",true],
+  ["ผ162","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ข้าวโพด",true],
+  ["ผ163","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","มะระลูก",true],
+  ["ผ164","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ดอกสลิด",true],
+  ["ผ165","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ผัดกาดดำ",true],
+  ["ผ166","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","แตงญี่ปุ่น",true],
   ["ป01","ป","ปลา / อาหารแห้ง / ของแห้ง","กะปิ",true],
   ["ป02","ป","ปลา / อาหารแห้ง / ของแห้ง","กุ้งแห้ง",true],
   ["ป03","ป","ปลา / อาหารแห้ง / ของแห้ง","ขนมจีน",true],
@@ -326,6 +331,7 @@ const RAW: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
   ["ป35","ป","ปลา / อาหารแห้ง / ของแห้ง","ปลาอินทรี",true],
   ["ป36","ป","ปลา / อาหารแห้ง / ของแห้ง","หอยเชลล์",true],
   ["ป37","ป","ปลา / อาหารแห้ง / ของแห้ง","ปลาทู",true],
+  ["ป38","ป","ปลา / อาหารแห้ง / ของแห้ง","แคบหมู",true],
   ["ท01","ท","ทุเรียน","ทุเรียน",true],
   ["ท02","ท","ทุเรียน","หมอน",true],
   ["ท03","ท","ทุเรียน","หมอนทอง",true],
@@ -359,6 +365,8 @@ const RAW: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
   ["ห04","ห","เห็ด","เห็ดออรินจิ",true],
   ["ห05","ห","เห็ด","เห็ดหอม",true],
   ["ห06","ห","เห็ด","เห็ดเข็มทอง",true],
+  ["ห07","ห","เห็ด","เห็ดฮิเมจิ",true],
+  ["ห08","ห","เห็ด","เห็ดแพค",true],
   ["พ01","พ","รายการพิเศษ","ผลไม้กล่อง",true],
   ["พ02","พ","รายการพิเศษ","ขนุนแพ็ค",true],
   ["พ03","พ","รายการพิเศษ","ส้มโอแพ็ค",true],
@@ -374,7 +382,7 @@ export const PRODUCT_CODE_ENTRIES: ReadonlyArray<ProductCodeEntry> = RAW.map(
 );
 
 /** Every row in the approved dictionary, retired ones included. */
-export const PRODUCT_CODE_COUNT = 342;
+export const PRODUCT_CODE_COUNT = 350;
 
 /** Rows that currently resolve. Equal to PRODUCT_CODE_COUNT until one retires. */
-export const PRODUCT_CODE_ENABLED_COUNT = 342;
+export const PRODUCT_CODE_ENABLED_COUNT = 350;

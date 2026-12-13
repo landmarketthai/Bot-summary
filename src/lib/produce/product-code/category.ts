@@ -108,27 +108,35 @@ export function isGoldenMelonUnitMismatch(productName: string, unit?: string | n
     && unit !== undefined && normalizeUnitAlias(unit ?? "") !== "ลูก";
 }
 
-// Exact catalog items with one operator-approved unit. Unspecified unit lookups can still resolve the category.
-const REVIEWED_CATALOG_UNITS = new Map<string, string>([
-  ["กะหล่ำปลีม่วง", "หัว"],
-  ["กล้วยหักมุก", "หวี"],
-  ["ผักกาดขาวกำ", "กำ"],
-  ["เต้าหู้แผ่น", "แผ่น"],
-  ["เต้าหู้หลอด", "หลอด"],
-  ["เต้าหู้พวง", "พวง"],
-  ["พริกแห้งทอด", "แพค"],
-  ["แตงโมอ่อน", "แพค"],
-  ["มะเขือเล็กรวม", "แพค"],
-  ["ข่า", "แพค"],
-  ["พริกขี้หนู", "แพค"],
-  ["หน่อไม้ต้มเหลือง", "ถุง"],
-  ["พริกชีฟ้า", "แพค"],
-  ["ดอกผักปลัง", "โล"],
+// Exact catalog items with operator-approved units. Unspecified unit lookups can still resolve the category.
+const REVIEWED_CATALOG_UNITS = new Map<string, readonly string[]>([
+  ["กะหล่ำปลีม่วง", ["หัว"]],
+  ["กล้วยหักมุก", ["หวี"]],
+  ["ผักกาดขาวกำ", ["กำ"]],
+  ["เต้าหู้แผ่น", ["แผ่น", "ถุง"]],
+  ["เต้าหู้หลอด", ["หลอด", "อัน"]],
+  ["เต้าหู้พวง", ["พวง"]],
+  ["พริกแห้งทอด", ["แพค"]],
+  ["แตงโมอ่อน", ["แพค"]],
+  ["มะเขือเล็กรวม", ["แพค"]],
+  ["ข่า", ["แพค"]],
+  ["พริกขี้หนู", ["แพค"]],
+  ["หน่อไม้ต้มเหลือง", ["ถุง"]],
+  ["พริกชีฟ้า", ["แพค"]],
+  ["ดอกผักปลัง", ["โล"]],
+  ["ข้าวโพด", ["แพค"]],
+  ["เห็ดฮิเมจิ", ["แพค"]],
+  ["มะระลูก", ["ลูก"]],
+  ["ดอกสลิด", ["โล"]],
+  ["เห็ดแพค", ["แพค"]],
+  ["แคบหมู", ["ถุง"]],
+  ["ผัดกาดดำ", ["กำ"]],
+  ["แตงญี่ปุ่น", ["แพค"]],
 ]);
 
 export function isReviewedCatalogUnitMismatch(productName: string, unit?: string | null): boolean {
-  const approvedUnit = REVIEWED_CATALOG_UNITS.get(productName.normalize("NFC").trim());
-  return approvedUnit !== undefined && unit !== undefined && normalizeUnitAlias(unit ?? "") !== approvedUnit;
+  const approvedUnits = REVIEWED_CATALOG_UNITS.get(productName.normalize("NFC").trim());
+  return approvedUnits !== undefined && unit !== undefined && !approvedUnits.includes(normalizeUnitAlias(unit ?? ""));
 }
 
 /**
