@@ -161,6 +161,39 @@ describe("market-scoped Morning Brief UAT (synthetic, no network)", () => {
     expect(uploads.every((upload) => upload.path.includes("-fruit-") || upload.path.includes("-vegetable-"))).toBe(true);
   });
 
+  test("the fruit report separates Hom banana bunches and pieces using recorded prices", async () => {
+    const bananaRow = (id: string, name: string, kind: string, unit: string, quantity: number, price: number) => ({
+      id, session_id: id, raw_message_id: `raw-${id}`, session_kind: "supplement",
+      accountability_round_id: "fruit", market_name: "พาซิโอ้ผลไม้", transaction_date: DATE,
+      product_name: name, unit, quantity, transaction_type: kind, base_transaction_type: kind,
+      price_per_unit: price, basis_quantity: null, basis_unit: null, basis_price: null,
+    });
+    const rows = [
+      bananaRow("bunch-issued", "กล้วยหอม", "เบิก", "หวี", 2, 80),
+      bananaRow("piece-issued", "กล้วยหอมลูก", "เบิก", "ลูก", 13, 7),
+      bananaRow("bunch-returned", "กล้วยหอม", "คืน", "หวี", 2, 80),
+      bananaRow("piece-returned", "กล่วยหอมลูก", "คืน", "ลูก", 10, 7),
+    ];
+    const { client, db } = scopeFixture({ extraRows: rows });
+    const raw = JSON.stringify(db.rows("produce_transactions"));
+    const report = await loadMorningBriefReport(client, DATE, "fruit");
+    const bananas = report.salesDetails?.filter(row => row.productName === "กล้วยหอม");
+    expect(bananas).toHaveLength(2);
+    expect(bananas).toEqual(expect.arrayContaining([
+      expect.objectContaining({ unit: "หวี", withdrawnQuantity: 2, goodReturnQuantity: 2, soldQuantity: 0, expectedSalesSatang: 0 }),
+      expect.objectContaining({ unit: "ลูก", withdrawnQuantity: 13, goodReturnQuantity: 10, soldQuantity: 3, expectedSalesSatang: 2100 }),
+    ]));
+    expect(JSON.stringify(db.rows("produce_transactions"))).toBe(raw);
+
+    const missing = await loadMorningBriefReport(scopeFixture({ extraRows: [rows[0]!, rows[3]!] }).client, DATE, "fruit");
+    const pending = missing.salesDetails?.filter(row => row.productName === "กล้วยหอม");
+    expect(pending).toHaveLength(2);
+    expect(pending).toEqual(expect.arrayContaining([
+      expect.objectContaining({ unit: "หวี", soldQuantity: null, expectedSalesSatang: null, reasons: expect.arrayContaining(["missing_return_evidence"]) }),
+      expect.objectContaining({ unit: "ลูก", soldQuantity: null, expectedSalesSatang: null, reasons: expect.arrayContaining(["return_without_withdrawal"]) }),
+    ]));
+  });
+
   const vegetableRow = (id: string, product: string, kind: string, unit: string, quantity: number, price: number) => ({
     id, session_id: id, raw_message_id: `raw-${id}`, session_kind: "supplement",
     accountability_round_id: "vegetable", market_name: "พาซิโอ้ผัก", transaction_date: DATE,
