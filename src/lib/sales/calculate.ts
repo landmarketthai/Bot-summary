@@ -788,13 +788,13 @@ export function calculateSalesReport(input: SalesCalculationInput): SalesReport 
 
   const identityRows: SalesIdentityRow[] = aggregateList.map((aggregate) => {
     const reasons = new Set(aggregate.reasons);
-    if (input.requireReturnEvidence && aggregate.hasWithdrawal
-      && !aggregate.hasGoodReturn) {
+    const homBanana = aggregate.productName === "กล้วยหอม" && (aggregate.unit === "ลูก" || aggregate.unit === "หวี");
+    if ((input.requireReturnEvidence || homBanana) && aggregate.hasWithdrawal && !aggregate.hasGoodReturn) {
       addReason(reasons, "missing_return_evidence");
     }
 
-    // Quantity evidence rules. A whole round with no return document at all
-    // is sold-out by design. A round that DID persist a return, but left this
+    // For rows without a return-evidence requirement, a round with no return
+    // document uses the default sold-out treatment. A round that DID persist a return, but left this
     // withdrawn product/unit out of every return row, is omitted evidence —
     // presence of a return row (including an explicit zero) is the coverage
     // signal, never the aggregate quantity being zero.

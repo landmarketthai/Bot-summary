@@ -25,7 +25,7 @@
 import { boundedEditDistance, normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import { normalizeProductName, PRODUCT_ALIASES } from "@/lib/summary/remaining-fruit";
 import { PRODUCT_CODE_ENTRIES } from "./product-code/dictionary";
-import { approvedSpellingForUnit } from "./approved-product-spellings";
+import { approvedSpellingForUnit, reviewedHomBananaSpellingForUnit } from "./approved-product-spellings";
 
 export interface ProductVocabularySuggestion {
   readonly productCode: string;
@@ -240,7 +240,7 @@ export function canonicalProduceProductIdentity(
   rawName: string,
   rawUnit: string | null | undefined,
 ): string {
-  const reviewedSpelling = approvedSpellingForUnit(rawName, rawUnit);
+  const reviewedSpelling = reviewedHomBananaSpellingForUnit(rawName, rawUnit) ?? approvedSpellingForUnit(rawName, rawUnit);
   if (reviewedSpelling) return reviewedSpelling;
   const packaged = canonicalProduceProductName(rawName, rawUnit);
   const corrected = resolveSafeAutoCorrectProductName(packaged);
@@ -257,6 +257,14 @@ const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution & { un
   ["แก้วแดง", { canonicalName: "แก้วมังกรแดง", productCode: "ม07" }],
   ["มะเขือราชินี", { canonicalName: "มะเขือเทศราชินี", productCode: "ผ70" }],
   ["แตงโมสีทอง", { canonicalName: "แตงสีทอง", productCode: "ม103", unit: "ลูก" }],
+  ["ผักกาดลุ่ย", { canonicalName: "ผักกาดลุ้ย", productCode: "ผ119", unit: "หัว" }],
+  ["ผักชีใบเลืีอย", { canonicalName: "ผักชีใบเลื่อย", productCode: "ผ60", unit: "กำ" }],
+  ["พรืกป่น", { canonicalName: "พริกป่น", productCode: "ผ114", unit: "ถุง" }],
+  ["แตงโมออ่น", { canonicalName: "แตงโมอ่อน", productCode: "ผ155", unit: "แพค" }],
+  ["้ข้าวโพดอ่อน", { canonicalName: "ข้าวโพดอ่อน", productCode: "ผ19", unit: "แพค" }],
+  ["แตงสึทอง", { canonicalName: "แตงสีทอง", productCode: "ม103", unit: "ลูก" }],
+  ["ลำใย", { canonicalName: "ลำไย", productCode: "ม40", unit: "โล" }],
+  ["แตฃไทย", { canonicalName: "แตงไทย", productCode: "ม13", unit: "ลูก" }],
   ["องุุ่นไรออส", { canonicalName: "องุ่นไร้ออส", productCode: "ม76", unit: "โล" }],
   ["แตงไทน", { canonicalName: "แตงไทย", productCode: "ม13", unit: "ลูก" }],
   ["ผลไมักล่อง", { canonicalName: "ผลไม้กล่อง", productCode: "พ01", unit: "กล่อง" }],

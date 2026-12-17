@@ -23,11 +23,18 @@ export function isReviewedFieldSpelling(name:string,unit:string|null|undefined):
   return APPROVED_PRODUCT_SPELLINGS.some(x=>x.unit===normalized&&x.canonicalName===mechanical(name));
 }
 
+/** Exact names for individual Hom bananas. A bunch keeps its own unit. */
+export function reviewedHomBananaSpellingForUnit(name: string, unit: string | null | undefined): string | null {
+  const spelling = mechanical(name);
+  return (spelling === "กล้วยหอมลูก" || spelling === "กล่วยหอมลูก") && normalizeUnitAlias(unit ?? "") === "ลูก"
+    ? "กล้วยหอม" : null;
+}
+
 // Matching and classification only. Preserve the recorded spelling and the
 // existing persistence/fingerprint contract.
 export function reviewedMatchingSpellingForUnit(name: string, unit: string | null | undefined): string | null {
   return mechanical(name) === "องุ่นไรออส" && normalizeUnitAlias(unit ?? "") === "โล"
-    ? "องุ่นไร้ออส" : null;
+    ? "องุ่นไร้ออส" : reviewedHomBananaSpellingForUnit(name, unit);
 }
 
 export function matchingSpellingForUnit(name: string, unit: string | null | undefined): string | null {

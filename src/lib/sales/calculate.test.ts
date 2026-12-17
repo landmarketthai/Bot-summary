@@ -179,6 +179,14 @@ describe("P1 sold quantity — W − R − D", () => {
 
 // ── No return rows means sold out ───────────────────────────────────────────
 
+test.each(["ลูก", "หวี"])("keeps Hom banana sales pending for missing returns in %s", (unit) => {
+  const report = build([row({ productName: "กล้วยหอม", unit, quantity: 4, enteredPriceSatang: 700 })]);
+  expect(onlyRow(report)).toMatchObject({
+    productName: "กล้วยหอม", unit, soldQuantity: null, expectedSalesSatang: null,
+    reasons: ["missing_return_evidence"],
+  });
+});
+
 describe("P1 absence of return rows means sold out", () => {
   test("A: withdrawal only is TRUSTED with sold = withdrawal, no missing_return_evidence", () => {
     const report = build([row({ quantity: 10, transactionType: TX_WITHDRAW })], {
