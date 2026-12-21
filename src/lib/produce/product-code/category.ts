@@ -112,6 +112,7 @@ export function isGoldenMelonUnitMismatch(productName: string, unit?: string | n
 const REVIEWED_CATALOG_UNITS = new Map<string, readonly string[]>([
   ["กะหล่ำปลีม่วง", ["หัว"]],
   ["กล้วยหักมุก", ["หวี"]],
+  ["เลมอน", ["โล"]],
   ["ผักกาดขาวกำ", ["กำ"]],
   ["เต้าหู้แผ่น", ["แผ่น", "ถุง"]],
   ["เต้าหู้หลอด", ["หลอด", "อัน"]],
