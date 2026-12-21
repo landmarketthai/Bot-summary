@@ -1076,7 +1076,11 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["กล้วยหักมุก", "กล้วยหักมุก", "ม105", "หวี", "กล้วยหอม"],
     ["กล้วยหอมลูก", "กล้วยหอม", "ม03", "ลูก", "กล้วยน้ำว้า"],
     ["กล่วยหอมลูก", "กล้วยหอม", "ม03", "ลูก", "กล้วยไข่"],
+    ["เลมอน", "เลมอน", "ม106", "โล", "เมล่อน"],
+    ["เรม่อน", "เลมอน", "ม106", "โล", "เมล่อน"],
+    ["เรมอท", "เลมอน", "ม106", "โล", "มะนาว"],
     ["กนะชายซอย", "กระชายซอย", "ผ03", "แพค", "กระชาย"],
+    ["เรมอ่น", "เลมอน", "ม106", "โล", "เมล่อน"],
     ["บอคเคอรี่", "บรอกโคลี", "ผ49", "หัว", "กะหล่ำดอก"],
     ["แตงกวายึ่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
     ["แตงกวายี่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
@@ -1119,6 +1123,17 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["แตงสึทอง", "แตงสีทอง", "ม103", "ลูก", "แตงโม"],
     ["ลำใย", "ลำไย", "ม40", "โล", "ลำไยอบแห้ง"],
     ["แตฃไทย", "แตงไทย", "ม13", "ลูก", "แตงสีทอง"],
+    ["แตงไทบ", "แตงไทย", "ม13", "ลูก", "แตงสีทอง"],
+    ["ลุูกไหน", "ลูกไหน", "ม43", "โล", "ลูกไหนแดง"],
+    ["สัมสายน้ำผึ้ง", "ส้มสายน้ำผึ้ง", "ม100", "โล", "ส้มจีน"],
+    ["ใบยึ่หร่า", "ใบยี่หร่า", "ผ138", "กำ", "ใบโหระพา"],
+    ["พรืกชีฟ้า", "พริกชีฟ้า", "ผ160", "แพค", "พริกสด"],
+    ["หน่อไม้ต้มเหลือวงกลม", "หน่อไม้ต้มเหลืองกลม", "ผ146", "ถุง", "หน่อไม้ต้มเหลืองซอย"],
+    ["ส้มเขียวหวาย", "ส้มเขียวหวาน", "ม45", "โล", "ส้มจีน"],
+    ["แอบเปิ้ล", "แอปเปิ้ล", "ม62", "ลูก", "แอปเปิ้ลเขียว"],
+    ["กะหล่ำหัวใจ", "กะหล่ำปลีหัวใจ", "ผ11", "หัว", "กะหล่ำปลี"],
+    ["พรืกสด", "พริกสด", "ผ110", "แพค", "พริกป่น"],
+    ["มะชามเปีก", "มะขามเปียก", "ผ117", "แพค", "มะขามป้อม"],
     ["เห็ดแพค", "เห็ดแพค", "ห08", "แพค", "เห็ดฮิเมจิ"],
     ["แคบหมู", "แคบหมู", "ป38", "ถุง", "พริกแห้ง"],
     ["ผัดกาดดำ", "ผัดกาดดำ", "ผ165", "กำ", "ผักกาดขาวกำ"],
@@ -1176,6 +1191,9 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["กล้วยหอมลูก", "กล้วยหอม", "ลูก", "หวี"],
     ["กล่วยหอมลูก", "กล้วยหอม", "ลูก", "หวี"],
     ["ใบตั่งโอ้", "ใบตั้งโอ๋", "กำ", "โล"],
+    ["เรมอ่น", "เลมอน", "โล", "ลูก"],
+    ["เรม่อน", "เลมอน", "โล", "ลูก"],
+    ["เรมอท", "เลมอน", "โล", "แพค"],
     ["กะหลำ่ปลี", "กะหล่ำปลี", "หัว", "กำ"],
     ["ผักกาดลุ่ย", "ผักกาดลุ้ย", "หัว", "กำ"],
     ["ผักชีใบเลืีอย", "ผักชีใบเลื่อย", "กำ", "แพค"],
@@ -1185,6 +1203,17 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["แตงสึทอง", "แตงสีทอง", "ลูก", "แพค"],
     ["ลำใย", "ลำไย", "โล", "ลูก"],
     ["แตฃไทย", "แตงไทย", "ลูก", "แพค"],
+    ["แตงไทบ", "แตงไทย", "ลูก", "แพค"],
+    ["ลุูกไหน", "ลูกไหน", "โล", "ลูก"],
+    ["สัมสายน้ำผึ้ง", "ส้มสายน้ำผึ้ง", "โล", "ลูก"],
+    ["ใบยึ่หร่า", "ใบยี่หร่า", "กำ", "แพค"],
+    ["พรืกชีฟ้า", "พริกชีฟ้า", "แพค", "ถุง"],
+    ["หน่อไม้ต้มเหลือวงกลม", "หน่อไม้ต้มเหลืองกลม", "ถุง", "แพค"],
+    ["ส้มเขียวหวาย", "ส้มเขียวหวาน", "โล", "ลูก"],
+    ["แอบเปิ้ล", "แอปเปิ้ล", "ลูก", "โล"],
+    ["กะหล่ำหัวใจ", "กะหล่ำปลีหัวใจ", "หัว", "แพค"],
+    ["พรืกสด", "พริกสด", "แพค", "ถุง"],
+    ["มะชามเปีก", "มะขามเปียก", "แพค", "ถุง"],
     ["พรืกแห้ง", "พริกแห้ง", "ถุง", "แพค"],
     ["ผักกาดกำ", "ผัดกาดดำ", "กำ", "หัว"],
     ["แตงยี่ปุ่น", "แตงญี่ปุ่น", "แพค", "ถุง"],
@@ -1201,6 +1230,36 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
           .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
       }
     }
+  });
+
+  it.each([
+    ["ลุูกไหน", "ลูกไหนเขียว", "โล"],
+    ["ลุูกไหน", "ลูกไหนดำ", "โล"],
+    ["ลุูกไหน", "ลูกไหนดำแดง", "โล"],
+    ["แอบเปิ้ล", "แอปเปิ้ลแคระ", "ลูก"],
+    ["แอบเปิ้ล", "แอปเปิ้ลเจ้าหญิง", "ลูก"],
+    ["กะหล่ำหัวใจ", "กะหล่ำปลีม่วง", "หัว"],
+    ["หน่อไม้ต้มเหลือวงกลม", "หน่อไม้ต้มเหลือง", "ถุง"],
+  ])("does not pair %s with %s", (typed, otherName, unit) => {
+    const returned = parseWeighSession(textFor(typed, unit, "ชั่งคืน"), DATE);
+    expect(validate(returned, [issue(otherName, unit)]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+  });
+
+  it("keeps recorded prices when the reviewed orange spelling matches the product", async () => {
+    const text = textFor("ส้มเขียวหวาย", "โล", "ชั่งคืน");
+    const parsed = parseWeighSession(text, DATE);
+    const first = issue("ส้มเขียวหวาน", "โล");
+    const second = { ...first, price_per_unit: 57 };
+    expect(validate(parsed, [second]).advisories)
+      .toContainEqual(expect.objectContaining({ kind: "price_not_withdrawn", enteredPrice: 41, withdrawnPrices: [57] }));
+    expect(validate(parsed, [first, second]).advisories).toEqual([]);
+    expect((await finalize(text, [first, second])).items)
+      .toMatchObject([{ product_name: "ส้มเขียวหวาน", unit: "โล", price_per_unit: 41 }]);
+  });
+
+  it("keeps the pending lemon spelling unresolved", () => {
+    expect(canonicalProduceIntakeIdentity("เรม่อท", "โล")).toBe("เรม่อท");
   });
 
   it("keeps Hom banana bunch and piece withdrawals independent in the round master", async () => {
@@ -1223,6 +1282,13 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
       { product_name: "กล้วยหอม", unit: "ลูก", quantity: 10, price_per_unit: 7 },
     ]);
     expect(result.receipt).toContain("กล่วยหอมลูก → กล้วยหอม");
+  });
+
+  it.each(["เมลอน", "มะนาว"])("keeps เรมอ่น separate from %s", (otherName) => {
+    const name = "เรมอ่น";
+    const returned = parseWeighSession(textFor(name, "โล", "ชั่งคืน"), DATE);
+    expect(validate(returned, [issue(otherName, "โล")]).reconciliation)
+      .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn", productName: name }));
   });
 
   it("keeps the registered Japanese cucumber in the LINE vegetable receipt", async () => {
@@ -1291,6 +1357,25 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     const returned = parseWeighSession(textFor("มะระลูก", "ลูก", "ชั่งคืน"), DATE);
     expect(validate(returned, [issue("มะระ", "ลูก")]).reconciliation)
       .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+  });
+
+  it("accepts the distinct lemon code and keeps melon and lime separate", async () => {
+    const result = await finalize(textFor("ม106", "กก", "เบิก"), []);
+    expect(result.items).toMatchObject([{ product_name: "เลมอน", unit: "โล", quantity: 2, price_per_unit: 41 }]);
+    expect(result.receipt).toContain("🍉 ผลไม้\n1. เลมอน");
+    for (const name of ["เมลอน", "เมล่อน", "มะนาว"]) {
+      expect(canonicalProduceIntakeIdentity(name, "โล")).not.toBe("เลมอน");
+      const returned = parseWeighSession(textFor(name, "โล", "ชั่งคืน"), DATE);
+      expect(validate(returned, [issue("เลมอน", "โล")]).reconciliation)
+        .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
+    }
+  });
+
+  it("keeps an unreviewed leading Thai tone mark visible in the LINE receipt", async () => {
+    const name = "้เรมอท";
+    const result = await finalize(textFor(name, "โล", "เบิก"), []);
+    expect(result.items).toMatchObject([{ product_name: name, unit: "โล" }]);
+    expect(result.receipt).toContain(`❓ ไม่จัดหมวด\n1. ${name}`);
   });
 
   it("accepts the new Hak Muk banana code while leaving the withdrawn draft code unused", async () => {
