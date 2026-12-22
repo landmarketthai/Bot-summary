@@ -32,11 +32,11 @@ import {
   type MorningBriefScope,
 } from "@/lib/summary/morning-brief";
 
-import { PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
+import { codeTableCategory, PRODUCE_SECTIONS, produceSectionOf, type ProduceSection } from "@/lib/summary/produce-section";
 
 import { morningMarketPdfData } from "./morning-market-pdf-data";
 import { loadFruitRemittance } from "./fruit-remittance";
-import { fruitCoverage, documentTotals } from "./fruit-coverage";
+import { documentProductSection, fruitCoverage, documentTotals } from "./fruit-coverage";
 
 type Supabase = SupabaseClient<Database>;
 type HouseRow = Database["public"]["Tables"]["physical_inventory_items"]["Row"];
@@ -328,6 +328,73 @@ function verifiedFruitRows(rows: DocumentRows, sales: SalesIdentityRow[]) {
   return verified;
 }
 
+const PASEO_FRUIT_ONE_LABEL = "พาซิโอ้1ผลไม้";
+const CHARCOAL_MARKET = "โรงถ่าน";
+
+function hasCharcoalFruitEvidence(rows: DocumentRows): boolean {
+  const issued = new Set<string>();
+  const returned = new Set<string>();
+  for (const row of rows) {
+    if (row.market_name?.normalize("NFC").trim() !== CHARCOAL_MARKET) return false;
+    const name = row.product_name?.normalize("NFC").trim() ?? "";
+    const unit = normalizeUnitAlias(row.unit ?? "");
+    const section = documentProductSection(name, unit);
+    // An unclassified spelling stays unclassified in the report; a recognized
+    // non-fruit line contradicts the evidence for this unregistered market.
+    if (section === "vegetable" || (section !== "fruit" && codeTableCategory(name))) return false;
+    if (!unit || section !== "fruit") continue;
+    const kind = baseTransactionType(row.transaction_type);
+    const quantity = toScaledDecimal(row.quantity, 3);
+    if (quantity == null || quantity < BigInt(0)) continue;
+    const key = JSON.stringify([name, unit]);
+    if (kind === "เบิก" && quantity > BigInt(0)) issued.add(key);
+    if (kind === "คืน") returned.add(key);
+  }
+  return [...issued].some((key) => returned.has(key));
+}
+
+async function resolveFruitPdfRounds(
+  supabase: Supabase,
+  businessDate: string,
+  rows: DocumentRows,
+  roundMarkets: Map<string, string>,
+  roundIssues: ReadonlyMap<string, string>,
+  qaRoundIds: ReadonlySet<string>,
+) {
+  const candidates = new Map<string, DocumentRows>();
+  for (const row of rows) {
+    const id = row.accountability_round_id;
+    if (!id || roundMarkets.get(id) !== "" || roundIssues.has(id) || qaRoundIds.has(id)) continue;
+    const group = candidates.get(id) ?? [];
+    group.push(row);
+    candidates.set(id, group);
+  }
+  const ids = [...candidates].filter(([, group]) => group.some((row) => {
+    const label = row.market_name?.normalize("NFC").trim();
+    return label === PASEO_FRUIT_ONE_LABEL || label === CHARCOAL_MARKET;
+  })).map(([id]) => id);
+  if (!ids.length) return;
+
+  // Only repair unresolved active rounds already present in the authoritative
+  // context, and validate the stored round label rather than just the item text.
+  const { data, error } = await (supabase as SupabaseClient).from("accountability_rounds")
+    .select("id, market_label, status")
+    .eq("business_date", businessDate)
+    .in("id", ids);
+  if (error) throw new Error("fruit PDF round evidence unavailable");
+  const charcoal: string[] = [];
+  const rounds = (data ?? []) as { id: string; market_label: string | null; status: string }[];
+  for (const round of rounds) {
+    if (round.status === "cancelled") continue;
+    const label = round.market_label?.normalize("NFC").trim();
+    if (label === PASEO_FRUIT_ONE_LABEL) roundMarkets.set(round.id, "พาซิโอ้ผลไม้1");
+    if (label === CHARCOAL_MARKET && hasCharcoalFruitEvidence(candidates.get(round.id) ?? [])) charcoal.push(round.id);
+  }
+  // Preserve distinct accountability rounds without claiming to know the shift.
+  charcoal.sort().forEach((id, index) =>
+    roundMarkets.set(id, charcoal.length === 1 ? "โรงถ่าน (ไม่ระบุกะ)" : `โรงถ่าน (ไม่ระบุกะ) · รอบ ${index + 1}`));
+}
+
 export async function loadMorningBriefReport(
   supabase: Supabase,
   businessDate: string,
@@ -348,6 +415,7 @@ export async function loadMorningBriefReport(
     for (const [id, label] of Object.entries(data.roundMarkets)) roundMarkets.set(id, typeof label === "string" ? label : "");
     for (const [id, reason] of Object.entries(data.roundIssues ?? {})) roundIssues.set(id, String(reason));
     for (const id of data.qaRoundIds ?? []) qaRoundIds.add(String(id));
+    if (reportScope === "fruit") await resolveFruitPdfRounds(supabase, businessDate, allRows, roundMarkets, roundIssues, qaRoundIds);
   }
   const marketFilter: SalesMarketFilter | undefined = reportScope ? (market, roundId) => {
     if (isQaMarketLabel(canonicalMarketLabel(market)) || qaRoundIds.has(roundId ?? "")) return false;

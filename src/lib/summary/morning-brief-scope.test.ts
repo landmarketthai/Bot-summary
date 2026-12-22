@@ -304,3 +304,109 @@ describe("market-scoped Morning Brief UAT (synthetic, no network)", () => {
     expect(resolveStockSummaryDate(null, Date.parse("2026-10-20T07:00:00Z"))).toBe(DATE);
   });
 });
+
+describe("scheduled fruit PDF recovers reviewed round labels", () => {
+  type Market = { id: string; label: string; resolved: string | null; status?: string; date?: string };
+  const rowTemplate = scopeFixture().rows[0];
+  const product = (market: Market, kind: string, name: string, unit: string, quantity: number, price: number) => ({
+    ...rowTemplate,
+    id: `${market.id}-${kind}-${name}`, session_id: `${market.id}-${kind}`,
+    market_name: market.label, accountability_round_id: market.id, transaction_date: DATE,
+    transaction_type: kind, base_transaction_type: kind, product_name: name, unit, quantity, price_per_unit: price,
+  });
+
+  const reportFixture = (markets: Market[], rows: ReturnType<typeof product>[]) => {
+    const { client, db } = scopeFixture();
+    db.seed("accountability_rounds", markets.map(({ id, label, status, date }) =>
+      ({ id, market_label: label, status: status ?? "open", business_date: date ?? DATE })));
+    db.seed("produce_transactions", rows);
+    db.seed("produce_sessions", rows.map(row => ({ id: row.session_id, session_date: DATE,
+      session_title: row.market_name, total_items: 1, parser_errors: [], voided_at: null })));
+    const rpc = db.rpc.bind(db);
+    db.rpc = (name, args) => name !== "morning_brief_context" ? rpc(name, args) : Promise.resolve({
+      data: {
+        readiness: { status: "ready", reasons: [] },
+        roundMarkets: Object.fromEntries(markets.filter(m => m.status !== "cancelled" && !m.date).map(m => [m.id, m.resolved])),
+        roundIssues: Object.fromEntries(markets.filter(m => m.status === "cancelled" || m.date)
+          .map(m => [m.id, m.date ? "round_date_mismatch" : "cancelled_round"])),
+        qaRoundIds: [],
+      },
+      error: null,
+    });
+    return client;
+  };
+
+  test("loads and renders six markets with exact alias, separate fruit2 and unknown shift, and correct document totals", async () => {
+    const markets: Market[] = [
+      { id: "a", label: "เฉลิมฯ72", resolved: "เฉลิมฯ72" },
+      { id: "b", label: "พาซิโอ้1ผลไม้", resolved: null },
+      { id: "c", label: "พาซิโอ้ผลไม้2", resolved: "พาซิโอ้ผลไม้2" },
+      { id: "d", label: "ราชพฤกษ์", resolved: "ราชพฤกษ์" },
+      { id: "e", label: "โรงถ่าน", resolved: null },
+      { id: "f", label: "วัดตะกล่ำ", resolved: "วัดตะกล่ำ" },
+    ];
+    const rows = markets.flatMap(market => [
+      product(market, "เบิก", "มะละกอ", "ลูก", 8, 12),
+      product(market, "คืน", "มะละกอ", "ลูก", 3, 12),
+      product(market, "คืนเสีย", "มะละกอ", "ลูก", 1, 12),
+    ]);
+    rows.push(
+      product(markets[1], "เบิก", "ผลไม้กล่อง", "กล่อง", 5, 27),
+      product(markets[1], "คืน", "ผลไม้กล่อง", "กล่อง", 2, 27),
+      product(markets[4], "เบิก", "สับปะรดถุง", "ถุง", 4, 16),
+      product(markets[4], "คืน", "สับปะรดถุง", "ถุง", 1, 16),
+      product(markets[4], "คืนเสีย", "สับปะรดถุง", "ถุง", 1, 16),
+      product(markets[4], "เบิก", "สับปะรด", "ลูก", 2, 30),
+      product(markets[4], "คืน", "สับปะรด", "ลูก", 1, 30),
+    );
+    const report = await loadMorningBriefReport(reportFixture(markets, rows), DATE, "fruit");
+    expect(report.unassigned).toBeUndefined();
+    expect(new Set(report.sourceTransactions?.map(row => row.id)).size).toBe(rows.length);
+    expect(report.sourceTransactions).toHaveLength(rows.length);
+    expect(report.marketPdf?.markets.map(row => row.market).sort()).toEqual([
+      "เฉลิมฯ72", "พาซิโอ้ผลไม้1", "พาซิโอ้ผลไม้2", "ราชพฤกษ์", "โรงถ่าน (ไม่ระบุกะ)", "วัดตะกล่ำ",
+    ].sort());
+    expect(report.marketPdf?.totals).toMatchObject({
+      withdrawal: { satang: 83_500 }, goodReturn: { satang: 31_600 }, damagedReturn: { satang: 8_800 },
+      netSatang: 43_100, netPartial: false,
+    });
+    expect(report.marketPdf?.special.map(row => [row.product, row.total.withdrawal.milli, row.total.goodReturn.milli, row.total.damagedReturn.milli]))
+      .toEqual([["boxes", 5000, 2000, 0], ["bags", 4000, 1000, 1000]]);
+    const uploads = new Map<string, Uint8Array>();
+    const storage = { storage: { from: () => ({
+      upload: async (path: string, body: Uint8Array) => { uploads.set(path, body); return { error: null }; },
+      createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/synthetic.pdf" }, error: null }),
+    }) } } as unknown as Parameters<typeof createMorningBriefPdfArtifact>[0];
+    const artifact = await createMorningBriefPdfArtifact(storage, report, new Date("2026-10-20T10:00:00+07:00"),
+      undefined, { scheduledMarketLayout: true });
+    expect(new TextDecoder().decode(uploads.get(artifact.path)?.slice(0, 5))).toBe("%PDF-");
+    expect(uploads.size).toBe(2);
+  });
+
+  test("requires same-round fruit evidence, refuses mixed, cancelled and lookalike labels, and keeps confirmed charcoal rounds separate", async () => {
+    const charcoal = (id: string, status?: string, date?: string): Market => ({ id, label: "โรงถ่าน", resolved: null, status, date });
+    const markets = [
+      charcoal("first"), charcoal("second"), charcoal("issue-only"), charcoal("return-only"), charcoal("mixed"),
+      charcoal("cancelled", "cancelled"), charcoal("other-day", "open", "2026-10-18"),
+      { id: "paseo-like", label: "พาซิโอ้1ผลไม้พิเศษ", resolved: null },
+      { id: "veg", label: "พาซิโอ้ผัก", resolved: "พาซิโอ้ผัก" },
+      charcoal("wrong-unit"),
+    ];
+    const pair = (m: Market) => [product(m, "เบิก", "มะละกอ", "ลูก", 5, 10), product(m, "คืน", "มะละกอ", "ลูก", 3, 10)];
+    const rows = markets.flatMap(m => m.id === "issue-only" ? pair(m).slice(0, 1) : m.id === "return-only" ? pair(m).slice(1) : pair(m));
+    for (const row of rows) {
+      if (row.accountability_round_id === "paseo-like") row.market_name = "พาซิโอ้1ผลไม้";
+      if (row.accountability_round_id === "wrong-unit" && row.base_transaction_type === "คืน") row.unit = "โล";
+    }
+    rows.push(product(markets[4], "เบิก", "ผักบุ้ง", "โล", 2, 14));
+    const client = reportFixture(markets, rows);
+    const fruit = await loadMorningBriefReport(client, DATE, "fruit");
+    expect([...new Set(fruit.sourceTransactions?.map(row => row.accountabilityRoundId))].sort()).toEqual(["first", "second"]);
+    expect(fruit.marketPdf?.markets.map(m => [m.market, m.netSatang])).toEqual([
+      ["โรงถ่าน (ไม่ระบุกะ) · รอบ 1", 2_000], ["โรงถ่าน (ไม่ระบุกะ) · รอบ 2", 2_000],
+    ]);
+    expect(fruit.unassigned?.transactionCount).toBe(13);
+    const vegetable = await loadMorningBriefReport(client, DATE, "vegetable");
+    expect(vegetable.sourceTransactions?.map(row => row.accountabilityRoundId)).toEqual(["veg", "veg"]);
+  });
+});
