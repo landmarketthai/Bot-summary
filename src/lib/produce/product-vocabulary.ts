@@ -318,6 +318,7 @@ const REVIEWED_INTAKE_ALIASES = new Map<string, ApprovedProductResolution & { un
   ["กล้วยน้ำห้วา", { canonicalName: "กล้วยน้ำว้า", productCode: "ม02", unit: "หวี" }],
   ["เรม่อน", { canonicalName: "เลมอน", productCode: "ม106", unit: "โล" }],
   ["เรมอท", { canonicalName: "เลมอน", productCode: "ม106", unit: "โล" }],
+  ["แอปเปิ้งนางฟ้า", { canonicalName: "แอปเปิ้ลนางฟ้า", productCode: "ม107", unit: "โล" }],
   ["ใบตั่งโอ้", { canonicalName: "ใบตั้งโอ๋", productCode: "ผ99", unit: "กำ" }],
   ["กะหลำ่ปลี", { canonicalName: "กะหล่ำปลี", productCode: "ผ09", unit: "หัว" }],
   ["พรืกแห้ง", { canonicalName: "พริกแห้ง", productCode: "ผ113", unit: "ถุง" }],
