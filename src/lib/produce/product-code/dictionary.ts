@@ -129,6 +129,8 @@ const RAW: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
   ["ม103","ม","ผลไม้","แตงสีทอง",true],
   ["ม105","ม","ผลไม้","กล้วยหักมุก",true],
   ["ม106","ม","ผลไม้","เลมอน",true],
+  ["ม107","ม","ผลไม้","แอปเปิ้ลนางฟ้า",true],
+  ["ม108","ม","ผลไม้","มะม่วงเบา",true],
   ["ผ01","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ฝักกระเจี๊ยบ",true],
   ["ผ02","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","กระชาย",true],
   ["ผ03","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","กระชายซอย",true],
@@ -295,6 +297,10 @@ const RAW: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
   ["ผ164","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ดอกสลิด",true],
   ["ผ165","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ผัดกาดดำ",true],
   ["ผ166","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","แตงญี่ปุ่น",true],
+  ["ผ167","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ผักโขมป๊อบอาย",true],
+  ["ผ168","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ถั่วฝักยาวดำ",true],
+  ["ผ169","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ผักแพครวม",true],
+  ["ผ170","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ผักกาดแก้ว",true],
   ["ป01","ป","ปลา / อาหารแห้ง / ของแห้ง","กะปิ",true],
   ["ป02","ป","ปลา / อาหารแห้ง / ของแห้ง","กุ้งแห้ง",true],
   ["ป03","ป","ปลา / อาหารแห้ง / ของแห้ง","ขนมจีน",true],
@@ -383,7 +389,7 @@ export const PRODUCT_CODE_ENTRIES: ReadonlyArray<ProductCodeEntry> = RAW.map(
 );
 
 /** Every row in the approved dictionary, retired ones included. */
-export const PRODUCT_CODE_COUNT = 351;
+export const PRODUCT_CODE_COUNT = 357;
 
 /** Rows that currently resolve. Equal to PRODUCT_CODE_COUNT until one retires. */
-export const PRODUCT_CODE_ENABLED_COUNT = 351;
+export const PRODUCT_CODE_ENABLED_COUNT = 357;
