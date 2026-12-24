@@ -76,6 +76,7 @@ const PURPLE_CABBAGE_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", 
 const HAK_MUK_BANANA_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261211132355_produce_product_dictionary_add_hak_muk_banana.sql");
 const LEMON_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261216065221_produce_product_dictionary_add_lemon.sql");
 const SIX_REVIEWED_ITEMS_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261222025502_produce_product_dictionary_add_six_reviewed_items.sql");
+const YOUNG_PEPPER_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261223130110_produce_product_dictionary_add_young_pepper.sql");
 const REVIEWED_INGREDIENTS_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261211132356_produce_product_dictionary_add_reviewed_vegetable_ingredients.sql");
 const REVIEWED_VEGETABLES_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261212233904_produce_product_dictionary_add_reviewed_vegetables.sql");
 const HONSHIMEJI_MIGRATION = join(HERE, "..", "..", "..", "..", "supabase", "migrations", "20261212233909_produce_product_dictionary_add_honshimeji.sql");
@@ -220,6 +221,7 @@ const APPLIED_MIGRATIONS: AppliedMigration[] = [
   { file: LEMON_MIGRATION, insertAfterCode: "ม105" },
   { file: SIX_REVIEWED_ITEMS_MIGRATION, insertAfterCode: "ม106", insertedCategory: "ม" },
   { file: SIX_REVIEWED_ITEMS_MIGRATION, insertAfterCode: "ผ166", insertedCategory: "ผ" },
+  { file: YOUNG_PEPPER_MIGRATION, insertAfterCode: "ผ170" },
 ];
 
 /**
@@ -263,11 +265,11 @@ const moduleRows = (): Row[] =>
   }));
 
 describe("the approved dictionary is the source of truth", () => {
-  it("carries exactly the 357 approved codes", () => {
-    expect(PRODUCT_CODE_COUNT).toBe(357);
-    expect(PRODUCT_CODE_ENABLED_COUNT).toBe(357);
-    expect(PRODUCT_CODE_ENTRIES).toHaveLength(357);
-    expect(csvRows()).toHaveLength(357);
+  it("carries exactly the 358 approved codes", () => {
+    expect(PRODUCT_CODE_COUNT).toBe(358);
+    expect(PRODUCT_CODE_ENABLED_COUNT).toBe(358);
+    expect(PRODUCT_CODE_ENTRIES).toHaveLength(358);
+    expect(csvRows()).toHaveLength(358);
   });
 
   it("matches the CSV row for row, in the approved order and numbering", () => {
@@ -290,7 +292,7 @@ describe("the approved dictionary is the source of truth", () => {
       counts.set(entry.categoryCode, (counts.get(entry.categoryCode) ?? 0) + 1);
     }
     expect(Object.fromEntries(counts)).toEqual({
-      ม: 107, ผ: 170, ป: 38, ท: 27, ห: 8, พ: 7,
+      ม: 107, ผ: 171, ป: 38, ท: 27, ห: 8, พ: 7,
     });
   });
 
@@ -361,16 +363,16 @@ describe("real mappings from the approved CSV resolve", () => {
     });
   }
 
-  it("resolves codes past two digits — ผ runs to ผ170", () => {
+  it("resolves codes past two digits — ผ runs to ผ171", () => {
     expect(resolveProductCode("ผ100")).not.toBeNull();
-    expect(resolveProductCode("ผ170")).not.toBeNull();
+    expect(resolveProductCode("ผ171")).not.toBeNull();
   });
 });
 
 describe("unregistered codes do not resolve", () => {
   // Use the first code immediately past each currently issued namespace where
   // practical, plus distant examples, so future extensions fail loudly here.
-  for (const code of ["ม104", "ม109", "ม999", "ผ171", "ผ999", "ป39", "ป99", "ท28", "ท99", "ห09", "ห99", "พ08", "พ99"]) {
+  for (const code of ["ม104", "ม109", "ม999", "ผ172", "ผ999", "ป39", "ป99", "ท28", "ท99", "ห09", "ห99", "พ08", "พ99"]) {
     it(`${code} is unknown`, () => {
       expect(resolveProductCode(code)).toBeNull();
       expect(resolveItemLineProductCode(`${code} 50 บาท`)).toEqual({ kind: "unknown", code });

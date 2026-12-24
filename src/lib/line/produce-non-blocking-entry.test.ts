@@ -1086,11 +1086,20 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["แอปเปิ้งนางฟ้า", "แอปเปิ้ลนางฟ้า", "ม107", "โล", "แอปเปิ้ล"],
     ["เรม่อน", "เลมอน", "ม106", "โล", "เมล่อน"],
     ["เรมอท", "เลมอน", "ม106", "โล", "มะนาว"],
+    ["พริกไทยอ่อน", "พริกไทยอ่อน", "ผ171", "แพค", "พริกสด"],
+    ["พริกไทย", "พริกไทยอ่อน", "ผ171", "แพค", "พริกสด"],
+    ["แก้งขมิ้น", "มะม่วงแก้วขมิ้น", "ม72", "โล", "มะม่วงเบา"],
+    ["แอปเป้ลนางฟ้า", "แอปเปิ้ลนางฟ้า", "ม107", "โล", "แอปเปิ้ลเจ้าหญิง"],
+    ["เมลอน", "เลมอน", "ม106", "โล", "เมล่อน"],
     ["กนะชายซอย", "กระชายซอย", "ผ03", "แพค", "กระชาย"],
     ["เรมอ่น", "เลมอน", "ม106", "โล", "เมล่อน"],
     ["บอคเคอรี่", "บรอกโคลี", "ผ49", "หัว", "กะหล่ำดอก"],
     ["แตงกวายึ่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
     ["แตงกวายี่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
+    ["หน่อไม้ตัมเหลืองซอย", "หน่อไม้ต้มเหลืองซอย", "ผ147", "ถุง", "หน่อไม้ต้มเหลืองกลม"],
+    ["บวบเหลึ่ยม", "บวบเหลี่ยม", "ผ48", "ลูก", "บวบหอม"],
+    ["เครืีองผัดฉ่า", "เครื่องผัดฉ่า", "ผ116", "แพค", "เครื่องต้มยำ"],
+    ["แตงกวาญึ่ปุ่น", "แตงกวาญี่ปุ่น", "ผ38", "แพค", "แตงกวา"],
     ["มะระขึ้นก", "มะระขี้นก", "ผ80", "แพค", "มะระจีน"],
     ["มพเขือยาวม่วง", "มะเขือยาวม่วง", "ผ76", "แพค", "มะเขือยาวเขียว"],
     ["ผักกาดขาวกำ", "ผักกาดขาวกำ", "ผ150", "กำ", "ผักกาดขาว"],
@@ -1188,6 +1197,7 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["สาลีี", "โล"],
     ["ส้มสายน้ำผึ่ง", "ลูก"],
     ["กล้วยน้ำห้วา", "เครือ"],
+    ["พริกไทยอ่อน", "ถุง"],
     ["แอปเปิ้ลนางฟ้า", "ขวด"],
     ["มะม่วงเบา", "ขวด"],
     ["ผักโขมป๊อบอาย", "ขวด"],
@@ -1208,10 +1218,18 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["แอปเปิ้งนางฟ้า", "แอปเปิ้ลนางฟ้า", "โล", "ลูก"],
     ["เรม่อน", "เลมอน", "โล", "ลูก"],
     ["เรมอท", "เลมอน", "โล", "แพค"],
+    ["พริกไทย", "พริกไทยอ่อน", "แพค", "ถุง"],
+    ["แก้งขมิ้น", "มะม่วงแก้วขมิ้น", "โล", "ลูก"],
+    ["แอปเป้ลนางฟ้า", "แอปเปิ้ลนางฟ้า", "โล", "ลูก"],
+    ["เมลอน", "เลมอน", "โล", "ลูก"],
     ["กะหลำ่ปลี", "กะหล่ำปลี", "หัว", "กำ"],
     ["ผักกาดลุ่ย", "ผักกาดลุ้ย", "หัว", "กำ"],
     ["ผักชีใบเลืีอย", "ผักชีใบเลื่อย", "กำ", "แพค"],
     ["พรืกป่น", "พริกป่น", "ถุง", "แพค"],
+    ["หน่อไม้ตัมเหลืองซอย", "หน่อไม้ต้มเหลืองซอย", "ถุง", "แพค"],
+    ["บวบเหลึ่ยม", "บวบเหลี่ยม", "ลูก", "โล"],
+    ["เครืีองผัดฉ่า", "เครื่องผัดฉ่า", "แพค", "ถุง"],
+    ["แตงกวาญึ่ปุ่น", "แตงกวาญี่ปุ่น", "แพค", "ลูก"],
     ["แตงโมออ่น", "แตงโมอ่อน", "แพค", "ลูก"],
     ["้ข้าวโพดอ่อน", "ข้าวโพดอ่อน", "แพค", "หัว"],
     ["แตงสึทอง", "แตงสีทอง", "ลูก", "แพค"],
@@ -1300,7 +1318,7 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     expect(result.receipt).toContain("กล่วยหอมลูก → กล้วยหอม");
   });
 
-  it.each(["เมลอน", "มะนาว"])("keeps เรมอ่น separate from %s", (otherName) => {
+  it.each(["เมล่อน", "เมล่อนกล่อง", "มะนาว"])("keeps เรมอ่น separate from %s", (otherName) => {
     const name = "เรมอ่น";
     const returned = parseWeighSession(textFor(name, "โล", "ชั่งคืน"), DATE);
     expect(validate(returned, [issue(otherName, "โล")]).reconciliation)
@@ -1375,11 +1393,23 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
       .toContainEqual(expect.objectContaining({ kind: "product_not_withdrawn" }));
   });
 
+  it.each(["ลูก", "กล่อง"])("keeps เมลอน unresolved in context-free LINE intake for %s", async (unit) => {
+    expect(canonicalProduceIntakeIdentity("เมลอน", unit)).toBe("เมลอน");
+    const result = await finalize(textFor("เมลอน", unit, "เบิก"), []);
+    expect(result.items).toMatchObject([{ product_name: "เมลอน", unit, quantity: 2, price_per_unit: 41 }]);
+    expect(result.receipt).toContain("ไม่จัดหมวด");
+  });
+
   it("accepts the distinct lemon code and keeps melon and lime separate", async () => {
     const result = await finalize(textFor("ม106", "กก", "เบิก"), []);
     expect(result.items).toMatchObject([{ product_name: "เลมอน", unit: "โล", quantity: 2, price_per_unit: 41 }]);
     expect(result.receipt).toContain("🍉 ผลไม้\n1. เลมอน");
-    for (const name of ["เมลอน", "เมล่อน", "มะนาว"]) {
+    for (const [code, name, unit] of [["ม94", "เมล่อน", "โล"], ["ม78", "เมล่อนกล่อง", "กล่อง"]]) {
+      expect(approvedProductCode(name)).toBe(code);
+      const distinct = await finalize(textFor(name, unit, "เบิก"), []);
+      expect(distinct.items).toMatchObject([{ product_name: name, unit }]);
+    }
+    for (const name of ["เมล่อน", "เมล่อนกล่อง", "มะนาว"]) {
       expect(canonicalProduceIntakeIdentity(name, "โล")).not.toBe("เลมอน");
       const returned = parseWeighSession(textFor(name, "โล", "ชั่งคืน"), DATE);
       expect(validate(returned, [issue("เลมอน", "โล")]).reconciliation)
