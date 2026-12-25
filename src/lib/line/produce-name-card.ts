@@ -22,6 +22,7 @@ const HEADING: Record<NameIssueKind, string> = {
   product_not_withdrawn: "ไม่พบชื่อนี้ในใบเบิกรอบนี้",
 };
 const KEEP_LABEL = "ชื่อนี้ถูกแล้ว";
+const UNDO_LABEL = "ใช้ชื่อเดิม";
 
 export interface ProduceNamePostbackData {
   produceItemId: string;
@@ -64,6 +65,36 @@ function button(style: "primary" | "secondary", label: string, data: string, dis
   };
 }
 
+function frame(texts: [string, string, string, string], buttons: ReturnType<typeof button>[]) {
+  const [heading, line, place, date] = texts;
+  return {
+    type: "bubble",
+    body: {
+      type: "box",
+      layout: "vertical",
+      contents: [
+        { type: "text", text: heading, weight: "bold", wrap: true },
+        { type: "text", text: line, size: "lg", wrap: true },
+        { type: "text", text: place, size: "sm", wrap: true },
+        { type: "text", text: date, size: "sm", wrap: true },
+      ],
+    },
+    footer: { type: "box", layout: "vertical", spacing: "sm", contents: buttons },
+  };
+}
+
+type Renamed = { item: NameQuestion["item"]; canonicalName: string };
+
+/** A learned name already applied; the keep answer undoes it. */
+function renamedBubble({ item, canonicalName }: Renamed, place: string, date: string) {
+  const typed = clip(item.productName);
+  const keep = encodeProduceNamePostback({ produceItemId: item.id, canonicalName: null })!;
+  return frame(
+    ["แก้ชื่อให้แล้ว", `ข้อ ${item.itemNumber} · ${typed} → ${clip(canonicalName)}`, place, date],
+    [button("secondary", UNDO_LABEL, keep, `${typed} · ${UNDO_LABEL}`)],
+  );
+}
+
 function bubble(question: NameQuestion, place: string, date: string) {
   const { item, kind, choices } = question;
   const typed = clip(item.productName);
@@ -73,29 +104,15 @@ function bubble(question: NameQuestion, place: string, date: string) {
     return data ? [button("primary", choice, data, `${typed} คือ ${clip(choice)}`)] : [];
   });
   const keep = encodeProduceNamePostback({ produceItemId: item.id, canonicalName: null })!;
-  return {
-    type: "bubble",
-    body: {
-      type: "box",
-      layout: "vertical",
-      contents: [
-        { type: "text", text: HEADING[kind], weight: "bold", wrap: true },
-        { type: "text", text: `ข้อ ${item.itemNumber} · ${typed}`, size: "lg", wrap: true },
-        { type: "text", text: place, size: "sm", wrap: true },
-        { type: "text", text: date, size: "sm", wrap: true },
-      ],
-    },
-    footer: {
-      type: "box",
-      layout: "vertical",
-      spacing: "sm",
-      contents: [...buttons, button("secondary", KEEP_LABEL, keep, `${typed} · ${KEEP_LABEL}`)],
-    },
-  };
+  return frame(
+    [HEADING[kind], `ข้อ ${item.itemNumber} · ${typed}`, place, date],
+    [...buttons, button("secondary", KEEP_LABEL, keep, `${typed} · ${KEEP_LABEL}`)],
+  );
 }
 
 /** One bubble per name, packed into carousels within LINE's count and size limits. */
 export function buildProduceNameCards(input: {
+  automatic?: readonly Renamed[];
   ask: readonly NameQuestion[];
   businessDate: string;
   marketLabel: string;
@@ -111,9 +128,12 @@ export function buildProduceNameCards(input: {
     if (!names.has(key)) names.set(key, question);
   }
 
-  const carousels: ReturnType<typeof bubble>[][] = [];
-  for (const question of names.values()) {
-    const next = bubble(question, place, date);
+  const bubbles = [
+    ...(input.automatic ?? []).map((renamed) => renamedBubble(renamed, place, date)),
+    ...[...names.values()].map((question) => bubble(question, place, date)),
+  ];
+  const carousels: ReturnType<typeof frame>[][] = [];
+  for (const next of bubbles) {
     const current = carousels.at(-1);
     if (
       current

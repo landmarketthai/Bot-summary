@@ -33,6 +33,8 @@ import {
 import { supersedeReplacedPendingGenerations } from "@/lib/produce/pending-supersession";
 import { canonicalProduceIntakeIdentity } from "@/lib/produce/product-vocabulary";
 import { productNameWarningText } from "@/lib/produce/product-name-warning";
+import { isProduceNameCardEnabled } from "@/lib/produce/name-corrections";
+import { countNameIssueNames, sendProduceNameCards } from "@/lib/line/produce-name-card-sender";
 import { countCodePoints, LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS } from "@/lib/summary/line-chunking";
 import { excludeSensitiveNameIssues, getConfiguredSemanticNameAdvice, selectNameAdviceRequest } from "@/lib/produce/semantic-name-advice";
 import { loadHistoricalWithdrawalCandidates } from "@/lib/produce/historical-withdrawal-candidates";
@@ -398,6 +400,8 @@ export async function finalizePendingGeneration(
   snapshot: PendingSession,
   push: PushMessage = defaultPush,
   nameAdvisor: typeof getConfiguredSemanticNameAdvice = getConfiguredSemanticNameAdvice,
+  /** Null skips the product name card and keeps the plain warning. */
+  nameCards: typeof sendProduceNameCards | null = sendProduceNameCards,
 ): Promise<TryFinalizeResult> {
   if (snapshot.terminalized) {
     return { status: "skipped", reason: "already_terminalized" };
@@ -695,8 +699,12 @@ export async function finalizePendingGeneration(
       ].join("\n")
     : "";
   const safeNameIssues = excludeSensitiveNameIssues(entryGateReconciliation,[parsed.staff_name,parsed.sender_name,parsed.session_title]);
-  const nameAdvice = validationErrors.length === 0 && safeNameIssues.length ? await nameAdvisor(safeNameIssues) : null;
-  const nameWarning = productNameWarningText(entryGateReconciliation, nameAdvice);
+  const cardNameCount = isProduceNameCardEnabled() && nameCards ? countNameIssueNames(entryGateReconciliation) : 0;
+  const nameAdvice = !cardNameCount && validationErrors.length === 0 && safeNameIssues.length ? await nameAdvisor(safeNameIssues) : null;
+  // The cron delivers this text after the card, and a card can fail: promise neither.
+  const nameWarning = cardNameCount
+    ? `⚠️ มีชื่อสินค้าที่ต้องตรวจ ${cardNameCount} ชื่อ ถ้ามีการ์ดถามชื่อ กดเลือกชื่อที่ถูกได้เลย`
+    : productNameWarningText(entryGateReconciliation, nameAdvice);
   const nameWarningSuffix = nameWarning ? "\n\n" + nameWarning : "";
   const notificationPayload = buildPriceAdvisoryNotification(
     `${notificationBase}${correctionNotice}`,
@@ -937,6 +945,21 @@ export async function finalizePendingGeneration(
     } catch (error) {
       log.error("daily summary recalculation failed after produce finalization", {
         error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    // Last: LINE pushes must not delay the steps above. Never throws.
+    if (cardNameCount && result.session_id) {
+      await nameCards!({
+        client: supabase,
+        sessionId: result.session_id,
+        accountabilityRoundId,
+        chatId: snapshot.source_id,
+        businessDate: parsed.date ?? bangkokBusinessDateNow(),
+        marketLabel: parsed.session_title ?? "",
+        sellerLabel: parsed.staff_name,
+        issues: entryGateReconciliation,
+        push,
       });
     }
   }
@@ -1237,7 +1260,10 @@ export async function finalizeDuePendingGenerations(
   };
   for (const snapshot of due) {
     try {
-      const result = await finalizePendingGeneration(supabase, snapshot, push, boundedAdvisor);
+      // No new card after 10 s of sweep: its reads and pushes must fit the cron's
+      // 60 s. A skipped document keeps the plain name warning.
+      const nameCards = Date.now() - sweepStart > 10_000 ? null : sendProduceNameCards;
+      const result = await finalizePendingGeneration(supabase, snapshot, push, boundedAdvisor, nameCards);
       if (result.status === "finalized") run.finalized += 1;
       else if (result.status === "duplicate") run.duplicate += 1;
       else if (result.status === "pending" && result.reason === "awaiting_confirmation") {
