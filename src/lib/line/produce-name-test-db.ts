@@ -44,6 +44,8 @@ export class ProduceNameFakeDb {
     const query = {
       select: () => query,
       limit: () => query,
+      order: () => query,
+      range: () => query,
       is: (column: string, value: unknown) => query.eq(column, value),
       eq: (column: string, value: unknown) => {
         filters.push((row) => row[column] === value);

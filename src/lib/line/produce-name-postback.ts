@@ -6,12 +6,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LineApiMessage } from "@/lib/line/reply";
 import { logger } from "@/lib/logger";
-import { buildWithdrawalMaster } from "@/lib/produce/entry-validation";
+import { buildWithdrawalMaster, canonicalProductIdentity } from "@/lib/produce/entry-validation";
 import { loadRoundMasterRows } from "@/lib/produce/entry-validation-gate";
 import {
   isProduceNameCardEnabled,
   loadSameNameItems,
   recordNameCorrections,
+  roundWinners,
 } from "@/lib/produce/name-corrections";
 import { isApprovedProductName, resolveApprovedProductName } from "@/lib/produce/product-vocabulary";
 import {
@@ -106,12 +107,24 @@ async function answer(
     return text("ตอบได้เฉพาะคนที่ส่งรายการนี้หรือแอดมินเท่านั้น");
   }
 
-  if (
-    canonicalName !== null
-    && resolveApprovedProductName(canonicalName)?.canonicalName !== canonicalName
-    && !(await wasWithdrawn(client, item.session_id, session.accountability_round_id, canonicalName))
-  ) {
-    return invalid();
+  // The name the reports will show for this answer.
+  let shownName = canonicalName;
+  if (canonicalName !== null && resolveApprovedProductName(canonicalName)?.canonicalName !== canonicalName) {
+    const round = session.accountability_round_id;
+    const withdrawn = await withdrawnNames(client, item.session_id, round);
+    if (!withdrawn.has(canonicalName)) {
+      // The round may have renamed this name since the card was sent, and the
+      // view follows it. A rename back to the typed name would only swap the two.
+      const renamed = round ? (await roundWinners(client, round, [canonicalName])).get(canonicalName) : undefined;
+      if (
+        renamed?.kind !== "rename"
+        || !withdrawn.has(canonicalProductIdentity(renamed.canonicalName, item.unit))
+        || renamed.canonicalName === typedName
+      ) {
+        return invalid();
+      }
+      shownName = renamed.canonicalName;
+    }
   }
 
   // A round answer is one row; it also covers documents saved later.
@@ -132,31 +145,30 @@ async function answer(
     answered_at: new Date(input.timestampMs).toISOString(),
   })));
 
-  if (canonicalName === null) return text(`บันทึกแล้ว: ใช้ชื่อ ${clip(typedName)}`);
+  if (shownName === null) return text(`บันทึกแล้ว: ใช้ชื่อ ${clip(typedName)}`);
   const scope = roundId ? "ใช้กับทุกรายการที่พิมพ์ชื่อนี้ในรอบเดียวกัน" : "แก้เฉพาะใบนี้";
   // ponytail: no central price is seeded under the new name. Seeding cannot be
   // undone, and a missing fallback price asks for review while a wrong press
   // would confirm wrong sales.
   return text(
-    `บันทึกแล้ว: ${clip(typedName)} → ${clip(canonicalName)}\n${scope}\n`
+    `บันทึกแล้ว: ${clip(typedName)} → ${clip(shownName)}\n${scope}\n`
       + "ถ้ากดผิด กดปุ่มอื่นในการ์ดเดิมเพื่อเปลี่ยนได้",
   );
 }
 
 /** A document with no round can only be judged against its own withdrawals. */
-async function wasWithdrawn(
+async function withdrawnNames(
   client: AnyClient,
   sessionId: string,
   roundId: string | null,
-  name: string,
-): Promise<boolean> {
+): Promise<ReadonlyMap<string, unknown>> {
   if (roundId) {
-    return buildWithdrawalMaster(await loadRoundMasterRows(client, roundId)).unitsByProduct.has(name);
+    return buildWithdrawalMaster(await loadRoundMasterRows(client, roundId)).unitsByProduct;
   }
   const { data, error } = await client
     .from("produce_transactions")
     .select("product_name, unit, quantity, price_per_unit, transaction_type")
     .eq("session_id", sessionId);
   if (error) throw new Error(`document item lookup failed: ${error.message}`);
-  return buildWithdrawalMaster(data ?? []).unitsByProduct.has(name);
+  return buildWithdrawalMaster(data ?? []).unitsByProduct;
 }

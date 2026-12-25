@@ -208,7 +208,7 @@ export function masterCellKey(productName: string, unit: string): string {
  * approved on one axis and unknown on another. Both layers are exact-match;
  * neither invents a product.
  */
-function canonicalProductIdentity(productName: string, unit: string | null | undefined): string {
+export function canonicalProductIdentity(productName: string, unit: string | null | undefined): string {
   return reviewedMatchingSpellingForUnit(productName, unit) ?? normalizeProductName(canonicalProduceIntakeIdentity(productName, unit));
 }
 

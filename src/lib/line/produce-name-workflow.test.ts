@@ -314,6 +314,63 @@ test("a return matched to another misspelling follows when that one is corrected
   expect(world.sales("r1")).toEqual({ [TYPED]: [6, 12_000] });
 });
 
+test("a return card still works after the withdrawal card was answered first", async () => {
+  const world = new World();
+  const other = "กะหล่ำปลมวง";
+  const [withdrawalCard] = await world.document("r1", withdraw(TYPED));
+  const [returnCard] = await world.document("r1", giveBack(other));
+  await world.press(withdrawalCard, RIGHT);
+  expect(await world.press(returnCard, TYPED)).toContain(RIGHT);
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+
+  await world.press(withdrawalCard, "ชื่อนี้ถูกแล้ว");
+  expect(world.sales("r1")).toEqual({ [TYPED]: [6, 12_000] });
+});
+
+test("a mistaken keep on the return card can be taken back after both were answered", async () => {
+  const world = new World();
+  const other = "กะหล่ำปลมวง";
+  const [withdrawalCard] = await world.document("r1", withdraw(TYPED));
+  const [returnCard] = await world.document("r1", giveBack(other));
+  await world.press(returnCard, TYPED);
+  await world.press(withdrawalCard, RIGHT);
+  await world.press(returnCard, "ชื่อนี้ถูกแล้ว");
+  await world.press(returnCard, TYPED);
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+});
+
+// These dictionary names are matched under another reviewed spelling.
+test.each([["อินทผลัม", "อินทผลัมน", "อิทผลัม"], ["หมอน", "หมอนน", "หมน"]])(
+  "%s: the return matches without a second question, whichever card is answered first",
+  async (right, typed, other) => {
+    const world = new World();
+    const [withdrawalCard] = await world.document("r1", withdraw(typed));
+    await world.press(withdrawalCard, right);
+    const [notice] = await world.document("r1", giveBack(typed));
+    expect(heading(notice)).toBe("แก้ชื่อให้แล้ว");
+    expect(Object.values(world.sales("r1"))).toEqual([[6, 12_000]]);
+
+    const [secondCard] = await world.document("r2", withdraw(other));
+    const [returnCard] = await world.document("r2", giveBack(typed));
+    await world.press(secondCard, right);
+    expect(await world.press(returnCard, other)).toContain(right);
+    expect(Object.values(world.sales("r2"))).toEqual([[6, 12_000]]);
+  },
+);
+
+test("a press that would swap two names in the round is refused", async () => {
+  const world = new World();
+  const other = "กะหล่ำปลมวง";
+  await world.document("r1", withdraw(TYPED));
+  const [returnCard] = await world.document("r1", giveBack(other));
+  world.tables.produce_name_corrections.push({
+    id: 99, produce_item_id: world.tables.produce_items[0].id, accountability_round_id: "r1", typed_name: TYPED,
+    unit: "หัว", canonical_name: other, decided_by: "person", answered_at: `${DATE}T01:00:00Z`,
+  });
+  expect(await world.press(returnCard, TYPED)).toBe("ปุ่มนี้ใช้ไม่ได้แล้ว");
+  expect(world.tables.produce_name_corrections).toHaveLength(1);
+});
+
 test("voiding the document with the newest answer does not bring back the wrong older one", async () => {
   const world = new World();
   const [first] = await world.document("r1", withdraw(TYPED));

@@ -5,7 +5,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
-import type { ProduceValidationReconciliation } from "./entry-validation";
+import { canonicalProductIdentity, type ProduceValidationReconciliation } from "./entry-validation";
 import {
   isApprovedProductName,
   resolveApprovedProductName,
@@ -148,7 +148,7 @@ export async function loadRoundAnswers(
   }));
 }
 
-async function roundWinners(
+export async function roundWinners(
   client: AnyClient,
   accountabilityRoundId: string,
   typedNames: readonly string[],
@@ -248,6 +248,7 @@ export function resolveNameIssues(input: {
   noChoice: NameQuestion[];
 } {
   const items = new Map(input.items.map((item) => [item.itemNumber, item]));
+  // Holds comparison names, which differ from some dictionary names (หมอน is หมอนทอง).
   const withdrawn = new Set(input.roundProductNames);
   const automatic: { item: NamedItem; canonicalName: string }[] = [];
   const ask: NameQuestion[] = [];
@@ -261,7 +262,7 @@ export function resolveNameIssues(input: {
     const answer = input.learned.get(learnedNameKey(item.productName, item.unit));
     const vocabulary = issue.kind === "unknown_product_vocabulary";
     if (answer?.kind === "keep" && vocabulary) continue;
-    if (answer?.kind === "rename" && (vocabulary || withdrawn.has(answer.canonicalName))) {
+    if (answer?.kind === "rename" && (vocabulary || withdrawn.has(canonicalProductIdentity(answer.canonicalName, item.unit)))) {
       automatic.push({ item, canonicalName: answer.canonicalName });
       continue;
     }
