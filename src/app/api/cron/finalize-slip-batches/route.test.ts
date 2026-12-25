@@ -46,6 +46,10 @@ function fakeFetch(opts: { hangDb?: boolean; hangPush?: boolean }) {
     const path = url.pathname.replace("/rest/v1/", "");
     switch (path) {
       case "slip_batches":
+        // The idle probe asks for every open state in one `or` filter; the closing batch matches it.
+        if (call.method === "GET" && url.searchParams.get("or")?.includes("status.in.(collecting,closing)")) {
+          return json([{ id: BATCH }]);
+        }
         if (call.method === "GET" && url.searchParams.get("status") === "eq.closing") {
           return json([{ id: BATCH, source_id: "G-route" }]);
         }

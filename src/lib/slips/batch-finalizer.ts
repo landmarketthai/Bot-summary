@@ -11,6 +11,7 @@ import {
 } from "@/lib/slips/transaction-dedupe";
 import type { SlipImageAccounting } from "@/lib/slips/image-ingestion";
 import { DEFAULT_INGEST_MAX_SECONDS, SLIP_INGEST_POLICY } from "@/lib/slips/ingest-policy";
+import { withTimeout } from "@/lib/slips/io-timeout";
 import {
   computeValidationFlags,
   parseBatchDate,
@@ -534,6 +535,60 @@ function isPermanentLineRejection(error: unknown): error is LinePushError {
     && error.httpStatus < 500
     && error.httpStatus !== 401
     && error.httpStatus !== 403;
+}
+
+/**
+ * Up to three cheap reads that answer "could this cron tick have slip work?".
+ * They cover every work source of the route, so all-empty means recovery and
+ * finalization would each have found nothing:
+ *   1. batches: abandoned / closing / OCR re-drive (needs a collecting or
+ *      closing batch) / stale processing inside its retry window
+ *   2. the ordered queue: rows the drain stage could claim (pending or expired
+ *      processing, younger than 60 minutes; 65 here absorbs clock skew)
+ *   3. due ledger rows, through the same RPC the retry stage uses
+ *
+ * Sequential on purpose: one connection when idle, and the first hit ends it.
+ * Any error, including the time cap, answers true: run everything.
+ */
+export async function hasSlipWork(supabase: Supabase, timeoutMs = 3_000): Promise<boolean> {
+  const now = Date.now();
+  const retryWindowStart = new Date(now - LINE_RETRY_KEY_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+  const probes = [
+    (signal: AbortSignal) => supabase
+      .from("slip_batches")
+      .select("id")
+      .or(
+        "status.in.(collecting,closing),"
+        + "and(status.eq.processing,summary_sent_at.is.null,"
+        + `or(closing_at.gte.${retryWindowStart},and(closing_at.is.null,created_at.gte.${retryWindowStart})))`,
+      )
+      .limit(1)
+      .abortSignal(signal),
+    (signal: AbortSignal) => supabase
+      .from("line_webhook_event_queue")
+      .select("id")
+      .in("status", ["pending", "processing"])
+      .gte("received_at", new Date(now - 65 * 60 * 1000).toISOString())
+      .limit(1)
+      .abortSignal(signal),
+    (signal: AbortSignal) =>
+      supabase.rpc("list_due_slip_image_events", { p_limit: 1 }).abortSignal(signal),
+  ];
+  try {
+    return await withTimeout("slip_work_probe", timeoutMs, async (signal) => {
+      for (const probe of probes) {
+        const { data, error } = await probe(signal);
+        if (error) throw new Error(error.message);
+        if (((data ?? []) as unknown[]).length > 0) return true;
+      }
+      return false;
+    });
+  } catch (error) {
+    logger.warn("slip work probe failed; running the full sweep", {
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return true;
+  }
 }
 
 export interface SlipBatchStateHealth {
