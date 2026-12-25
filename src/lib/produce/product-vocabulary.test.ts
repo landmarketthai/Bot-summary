@@ -6,7 +6,7 @@
  * match any approved dictionary spelling, and all but three were misspellings
  * of a product that already has a code.
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
 import type { WeighSession, WeighSessionItem } from "@/lib/parsers/weigh-session/types";
 import { parseWeighSession } from "@/lib/parsers/weigh-session/parser";
 import { PRODUCT_CODE_ENTRIES } from "./product-code/dictionary";
@@ -709,5 +709,23 @@ describe("dictionary extension 20260918150000 — ม81–ม91 vocabulary ident
       expect(vocabulary(withdraw(typo))).toEqual([]);
     }
     expect(approvedProductCode("ไซมัส")).toBe("ม54");
+  });
+});
+
+describe("suggestions for a dropped middle word", () => {
+  const names = (typed: string) => suggestDictionaryProducts(typed).map((s) => s.canonicalName);
+
+  test.each([
+    ["กะหล่ำม่วง", "กะหล่ำปลีม่วง"],
+    ["แก้วแดง", "แก้วมังกรแดง"],
+    ["มะเขือราชินี", "มะเขือเทศราชินี"],
+    ["กะหล่ำหัวใจ", "กะหล่ำปลีหัวใจ"],
+  ])("%s suggests %s first", (typed, want) => {
+    expect(names(typed)[0]).toBe(want);
+  });
+
+  test("a single shared character at one end is not enough", () => {
+    // ม + ม่วง would otherwise reach any long name that starts with ม and ends ม่วง.
+    expect(names("มม่วง")).not.toContain("มะเขือยาวม่วง");
   });
 });
