@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { PRODUCE_NAME_CARD_ENV } from "@/lib/produce/name-corrections";
 import { encodeProduceNamePostback } from "./produce-name-card";
 import { handleProduceNamePostback, PRODUCE_NAME_CARD_ADMIN_ENV } from "./produce-name-postback";
+import { withNameProgress } from "./produce-name-progress";
 import { DATE, ITEM, ProduceNameFakeDb, RIGHT, TYPED } from "./produce-name-test-db";
 
 const INVALID = "ปุ่มนี้ใช้ไม่ได้แล้ว";
@@ -225,6 +226,17 @@ describe("what is left after a press", () => {
       expect(db.recorded).toHaveLength(1);
     },
   );
+
+  test("a read that never answers still leaves the confirmation", async () => {
+    const db = oneDocument();
+    const from = db.from.bind(db);
+    db.from = ((table: string) => {
+      const query = from(table);
+      if (table === "produce_transactions_all") query.then = () => new Promise(() => {}) as never;
+      return query;
+    }) as typeof db.from;
+    expect(await withNameProgress(db.asClient(), "doc", "round-1", KEPT, 20)).toEqual([{ type: "text", text: KEPT }]);
+  });
 
   test("a voided document gets today's reply only", async () => {
     const db = setup();

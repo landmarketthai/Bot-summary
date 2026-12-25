@@ -434,7 +434,8 @@ test("a replaced document stores the typed name and keeps its correction", async
 
 const DONE = "✅ ตรวจชื่อครบแล้ว ไม่ต้องกดอะไรเพิ่ม";
 const left = (...lines: string[]) =>
-  `\n\nเหลืออีก ${lines.length} ชื่อ ปัดการ์ดแล้วกดต่อได้เลย\n${lines.map((line) => `• ${line}`).join("\n")}`;
+  `\n\nเหลืออีก ${lines.length} ชื่อ\n${lines.map((line) => `• ${line}`).join("\n")}\n`
+    + "ปัดการ์ดแล้วกดต่อได้เลย ถ้าไม่มีการ์ดของชื่อนี้ ให้แจ้งผู้ดูแล";
 const document = (kind: "เบิก" | "ชั่งคืน", ...names: string[]) =>
   `ดำ-ทุ่งลานนา ${kind} 25/12/2569\n${names.map((name, i) => `${i + 1}.${name} 20บาท\n10หัว`).join("\n")}\nจบรายการ${kind}`;
 
@@ -518,4 +519,36 @@ test("a document without a round", async () => {
   const done = await world.pressAll(cards[1], "หมอน");
   expect(done[1]).toStartWith(DONE);
   expect(done[1]).toContain("รวมเบิก: 400.00 บาท");
+});
+
+test("a keep on an earlier return does not hide this return's open card", async () => {
+  const world = new World();
+  await world.document("r1", document("เบิก", RIGHT, "อินทผลัม"));
+  const [kept] = await world.document("r1", document("ชั่งคืน", "กะหล่ำปลีมวง"));
+  await world.press(kept, "ชื่อนี้ถูกแล้ว");
+  const cards = await world.document("r1", document("ชั่งคืน", "กะหล่ำปลีมวง", "อินทผลัมน"));
+  expect(cards).toHaveLength(2);
+  const replies = await world.pressAll(cards[1], labels(cards[1])[0]);
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toEndWith(left("ข้อ 1 กะหล่ำปลีมวง"));
+  expect((await world.pressAll(cards[0], RIGHT))[1]).toStartWith(DONE);
+});
+
+test("keeping an unmatched return's name on its own card settles it", async () => {
+  const world = new World();
+  await world.document("r1", document("เบิก", RIGHT));
+  const [card] = await world.document("r1", document("ชั่งคืน", "กะหล่ำปลีมวง"));
+  expect((await world.pressAll(card, "ชื่อนี้ถูกแล้ว"))[1]).toStartWith(DONE);
+});
+
+test("a return card whose suggestion was renamed since is still open", async () => {
+  const world = new World();
+  const [w] = await world.document("r1", document("เบิก", "กะหล่ำปลีมวง", "อินทผลัม"));
+  const cards = await world.document("r1", document("ชั่งคืน", "กะหลำปลมวง", "อินทผลัมน"));
+  expect(cards).toHaveLength(2);
+  await world.press(w, RIGHT);
+  const replies = await world.pressAll(cards[1], labels(cards[1])[0]);
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toEndWith(left("ข้อ 1 กะหลำปลมวง"));
+  expect((await world.pressAll(cards[0], "กะหล่ำปลีมวง"))[1]).toStartWith(DONE);
 });

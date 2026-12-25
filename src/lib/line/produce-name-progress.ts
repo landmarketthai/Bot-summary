@@ -13,8 +13,9 @@ import { loadRoundMasterRows } from "@/lib/produce/entry-validation-gate";
 import {
   learnedNameKey,
   loadLearnedNames,
+  loadRoundAnswers,
   resolveNameIssues,
-  roundWinners,
+  type LearnedName,
   type NamedItem,
   type NameQuestion,
 } from "@/lib/produce/name-corrections";
@@ -26,6 +27,8 @@ type AnyClient = SupabaseClient<any>;
 
 const MAX_LISTED = 10;
 const CHUNK = 100;
+/** A stalled read must not cost the sender the confirmation. */
+const TIMEOUT_MS = 10_000;
 
 export function clip(value: string): string {
   const chars = [...value.trim()];
@@ -54,7 +57,10 @@ function listed(questions: readonly NameQuestion[]): string[] {
   return hidden > 0 ? [...lines, `…และอีก ${hidden} ชื่อ`] : lines;
 }
 
-/** The document's names still without an answer, split as the cards were. */
+/**
+ * The document's names still without an answer. `noChoice` never had a button.
+ * Read from the round as it is now, so a name in `ask` may have no card.
+ */
 async function openQuestions(client: AnyClient, sessionId: string, roundId: string | null) {
   const [saved, roundRows] = await Promise.all([
     client.from("produce_items").select(`id, transaction_type, ${ITEM_COLUMNS}`).eq("session_id", sessionId),
@@ -89,33 +95,40 @@ async function openQuestions(client: AnyClient, sessionId: string, roundId: stri
   const [ids, roundAnswers] = await Promise.all([
     answeredItems(),
     roundId
-      ? roundWinners(client, roundId, [...new Set(issueItems.map((item) => item.productName))])
-      : new Map<string, unknown>(),
+      ? loadRoundAnswers(client, roundId, [...new Set(issueItems.map((item) => item.productName))])
+      : new Map<string, LearnedName>(),
   ]);
-  const settled = new Set([
-    ...roundAnswers.keys(),
-    ...issueItems.filter((item) => ids.has(item.id)).map((item) => item.productName),
-  ]);
-  const open = issueItems.filter((item) => !settled.has(item.productName));
-  // A learned "keep" leaves no row for this document, yet no card asked about it.
-  const learned = await loadLearnedNames(
-    client, open.map((item) => ({ typedName: item.productName, unit: item.unit })),
-  );
-  const keeps = new Map([...learned].filter(([, answer]) => answer.kind === "keep"));
+  // Answered on this document's own card. An answer from elsewhere in the round
+  // counts only where the sender lets it: a keep does not match a return.
+  const answeredHere = new Set(issueItems.filter((item) => ids.has(item.id)).map((item) => item.productName));
+  const open = issueItems.filter((item) => !answeredHere.has(item.productName));
+  const learned = await loadLearnedNames(client, open
+    .filter((item) => !roundAnswers.has(item.productName))
+    .map((item) => ({ typedName: item.productName, unit: item.unit })));
 
   const withdrawn = [...buildWithdrawalMaster(roundRows).unitsByProduct.keys()];
-  const resolved = open.map((item) => resolveNameIssues({
-    issues: [{ ...byItem.get(item)!, itemNumber: item.itemNumber }],
-    learned: keeps.has(learnedNameKey(item.productName, item.unit)) ? keeps : new Map(),
-    items: [item],
-    roundProductNames: withdrawn,
-  }));
+  const resolved = open.map((item) => {
+    const key = learnedNameKey(item.productName, item.unit);
+    // A learned rename is stored when it is applied; only a learned keep leaves no row.
+    const kept = learned.get(key)?.kind === "keep" ? learned.get(key) : undefined;
+    const answer = roundAnswers.get(item.productName) ?? kept;
+    return resolveNameIssues({
+      issues: [{ ...byItem.get(item)!, itemNumber: item.itemNumber }],
+      learned: new Map(answer ? [[key, answer]] : []),
+      items: [item],
+      roundProductNames: withdrawn,
+    });
+  });
 
   // One line per name, and a name with a card is not also one without.
   const ask = new Map<string, NameQuestion>();
   const noChoice = new Map<string, NameQuestion>();
   const byNumber = (a: NameQuestion, b: NameQuestion) => a.item.itemNumber - b.item.itemNumber;
-  for (const question of resolved.flatMap((result) => result.ask).sort(byNumber)) {
+  // A return's card stays usable after the name it offers was itself corrected.
+  const asked = resolved.flatMap((result) => [
+    ...result.ask, ...result.noChoice.filter((question) => question.kind === "product_not_withdrawn"),
+  ]);
+  for (const question of asked.sort(byNumber)) {
     if (!ask.has(question.item.productName)) ask.set(question.item.productName, question);
   }
   for (const question of resolved.flatMap((result) => result.noChoice).sort(byNumber)) {
@@ -146,35 +159,54 @@ async function summaryOf(client: AnyClient, sessionId: string): Promise<string |
     .split("\n").slice(2).join("\n");
 }
 
+async function progress(
+  client: AnyClient, sessionId: string, roundId: string | null, reply: string,
+): Promise<string[]> {
+  const { ask, noChoice } = await openQuestions(client, sessionId, roundId);
+  if (ask.length > 0) {
+    return [[
+      `${reply}\n`,
+      `เหลืออีก ${ask.length} ชื่อ`,
+      ...listed(ask),
+      "ปัดการ์ดแล้วกดต่อได้เลย ถ้าไม่มีการ์ดของชื่อนี้ ให้แจ้งผู้ดูแล",
+    ].join("\n")];
+  }
+  const heading = noChoice.length === 0
+    ? "✅ ตรวจชื่อครบแล้ว ไม่ต้องกดอะไรเพิ่ม"
+    : [
+        "✅ กดครบแล้ว",
+        `⚠️ ยังมี ${noChoice.length} ชื่อที่ระบบไม่รู้จัก กรุณาแจ้งผู้ดูแล`,
+        ...listed(noChoice),
+      ].join("\n");
+  const summary = await summaryOf(client, sessionId);
+  const full = summary === null ? heading : `${heading}\n\n${summary}`;
+  // One oversized message would make LINE reject the confirmation as well.
+  return [reply, countCodePoints(full) > LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS ? heading : full];
+}
+
 export async function withNameProgress(
   client: AnyClient,
   sessionId: string,
   roundId: string | null,
   reply: string,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<LineApiMessage[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let texts = [reply];
   try {
-    const { ask, noChoice } = await openQuestions(client, sessionId, roundId);
-    if (ask.length > 0) {
-      const remaining = [`เหลืออีก ${ask.length} ชื่อ ปัดการ์ดแล้วกดต่อได้เลย`, ...listed(ask)].join("\n");
-      return [{ type: "text", text: `${reply}\n\n${remaining}` }];
-    }
-    const heading = noChoice.length === 0
-      ? "✅ ตรวจชื่อครบแล้ว ไม่ต้องกดอะไรเพิ่ม"
-      : [
-          "✅ กดครบแล้ว",
-          `⚠️ ยังมี ${noChoice.length} ชื่อที่ระบบไม่รู้จัก กรุณาแจ้งผู้ดูแล`,
-          ...listed(noChoice),
-        ].join("\n");
-    const summary = await summaryOf(client, sessionId);
-    const full = summary === null ? heading : `${heading}\n\n${summary}`;
-    // One oversized message would make LINE reject the confirmation as well.
-    const second = countCodePoints(full) > LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS ? heading : full;
-    return [{ type: "text", text: reply }, { type: "text", text: second }];
+    texts = await Promise.race([
+      progress(client, sessionId, roundId, reply),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timed out")), timeoutMs);
+      }),
+    ]);
   } catch (error) {
     logger.warn("product-name progress could not be worked out", {
       produceSessionId: sessionId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return [{ type: "text", text: reply }];
+  } finally {
+    clearTimeout(timer);
   }
+  return texts.map((text) => ({ type: "text", text }));
 }
