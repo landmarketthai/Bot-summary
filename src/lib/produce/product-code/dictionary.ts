@@ -131,6 +131,9 @@ const RAW: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
   ["ม106","ม","ผลไม้","เลมอน",true],
   ["ม107","ม","ผลไม้","แอปเปิ้ลนางฟ้า",true],
   ["ม108","ม","ผลไม้","มะม่วงเบา",true],
+  ["ม109","ม","ผลไม้","มะม่วงเขียวเสวย",true],
+  ["ม110","ม","ผลไม้","แคนตาลูป",true],
+  ["ม111","ม","ผลไม้","ละมุด",true],
   ["ผ01","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","ฝักกระเจี๊ยบ",true],
   ["ผ02","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","กระชาย",true],
   ["ผ03","ผ","ผัก / สมุนไพร / เครื่องประกอบอาหาร","กระชายซอย",true],
@@ -390,7 +393,7 @@ export const PRODUCT_CODE_ENTRIES: ReadonlyArray<ProductCodeEntry> = RAW.map(
 );
 
 /** Every row in the approved dictionary, retired ones included. */
-export const PRODUCT_CODE_COUNT = 358;
+export const PRODUCT_CODE_COUNT = 361;
 
 /** Rows that currently resolve. Equal to PRODUCT_CODE_COUNT until one retires. */
-export const PRODUCT_CODE_ENABLED_COUNT = 358;
+export const PRODUCT_CODE_ENABLED_COUNT = 361;

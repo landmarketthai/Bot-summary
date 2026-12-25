@@ -22,7 +22,6 @@ test.each([...APPROVED_PRODUCT_SPELLINGS])("approved spelling flows through inta
 });
 test("uncoded approved names are not allocated a fake code or mapped to generic fruit",()=>{
   expect(approvedProductCode("ส้มโอเชี่ยน")).toBeNull();
-  expect(approvedProductCode("แคนตาลูป")).toBeNull();
   expect(canonicalProduceProductIdentity("ฝรั่งแดง","โล")).toBe("ฝรั่งแดง");
   expect(canonicalProduceProductIdentity("สับปะรดถุง","ถุง")).toBe("สับปะรดถุง");
   expect(canonicalProduceProductIdentity("ส้มโอเชี่บน","โล")).toBe("ส้มโอเชี่บน");
