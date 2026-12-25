@@ -163,13 +163,20 @@ async function progress(
   client: AnyClient, sessionId: string, roundId: string | null, reply: string,
 ): Promise<string[]> {
   const { ask, noChoice } = await openQuestions(client, sessionId, roundId);
+  // One oversized message would make LINE reject the confirmation as well.
+  const fits = (text: string) => countCodePoints(text) <= LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS;
   if (ask.length > 0) {
-    return [[
+    const remaining = [
       `${reply}\n`,
       `เหลืออีก ${ask.length} ชื่อ`,
       ...listed(ask),
       "ปัดการ์ดแล้วกดต่อได้เลย ถ้าไม่มีการ์ดของชื่อนี้ ให้แจ้งผู้ดูแล",
-    ].join("\n")];
+    ].join("\n");
+    if (ask.some((question) => question.choices.length > 0)) return [remaining];
+    // Possibly no button left to press, so this may be the last reply.
+    const summary = await summaryOf(client, sessionId);
+    const now = `สรุปใบนี้ตอนนี้\n\n${summary}`;
+    return summary !== null && fits(now) ? [remaining, now] : [remaining];
   }
   const heading = noChoice.length === 0
     ? "✅ ตรวจชื่อครบแล้ว ไม่ต้องกดอะไรเพิ่ม"
@@ -180,8 +187,7 @@ async function progress(
       ].join("\n");
   const summary = await summaryOf(client, sessionId);
   const full = summary === null ? heading : `${heading}\n\n${summary}`;
-  // One oversized message would make LINE reject the confirmation as well.
-  return [reply, countCodePoints(full) > LINE_TEXT_MESSAGE_HARD_MAX_CODE_POINTS ? heading : full];
+  return [reply, fits(full) ? full : heading];
 }
 
 export async function withNameProgress(

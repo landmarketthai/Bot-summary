@@ -534,6 +534,19 @@ test("a keep on an earlier return does not hide this return's open card", async 
   expect((await world.pressAll(cards[0], RIGHT))[1]).toStartWith(DONE);
 });
 
+test("a return name that never had a button stays listed, with the summary", async () => {
+  const world = new World();
+  await world.document("r1", document("เบิก", RIGHT));
+  const cards = await world.document("r1", document("ชั่งคืน", "กะหล่ำปลีมวง", "ผักสมมติม่วง"));
+  expect(cards).toHaveLength(1);
+  const replies = await world.pressAll(cards[0], RIGHT);
+  expect(replies).toHaveLength(2);
+  expect(replies[0]).toEndWith(left("ข้อ 2 ผักสมมติม่วง"));
+  expect(replies[1]).toStartWith("สรุปใบนี้ตอนนี้\n\nดำ");
+  expect(replies[1]).toContain(`1. ${RIGHT} `);
+  expect(replies.join()).not.toContain("✅");
+});
+
 test("keeping an unmatched return's name on its own card settles it", async () => {
   const world = new World();
   await world.document("r1", document("เบิก", RIGHT));
@@ -548,7 +561,7 @@ test("a return card whose suggestion was renamed since is still open", async () 
   expect(cards).toHaveLength(2);
   await world.press(w, RIGHT);
   const replies = await world.pressAll(cards[1], labels(cards[1])[0]);
-  expect(replies).toHaveLength(1);
   expect(replies[0]).toEndWith(left("ข้อ 1 กะหลำปลมวง"));
+  expect(replies.join()).not.toContain("✅");
   expect((await world.pressAll(cards[0], "กะหล่ำปลีมวง"))[1]).toStartWith(DONE);
 });
