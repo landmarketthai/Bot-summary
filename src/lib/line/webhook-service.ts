@@ -10,6 +10,7 @@ import type {
 } from "@/lib/line/types";
 import type { Database, Json, LineMessageType } from "@/types/database";
 import { getSourceId, getUserId, getPendingSessionKey } from "@/lib/line/verify";
+import { handleProduceNamePostback } from "@/lib/line/produce-name-postback";
 import { parserRegistry } from "@/lib/parsers/registry";
 import { logger } from "@/lib/logger";
 import {
@@ -1113,6 +1114,19 @@ export class WebhookService {
 
     // ── 2. Guided Menu postback (opaque gpm1 tokens) ──────────────────────────
     if (event.type === "postback") {
+      // Product-name card (pnc1). Null means not ours, or the feature is off.
+      const postback = event as LinePostbackEvent;
+      const nameReply = await handleProduceNamePostback(this.supabase, {
+        data: postback.postback?.data ?? "",
+        sourceId: getSourceId(postback.source),
+        lineUserId: getUserId(postback.source),
+        eventId,
+        timestampMs: postback.timestamp,
+      });
+      if (nameReply) {
+        if (postback.replyToken) await this.replyApiMessages(postback.replyToken, nameReply);
+        return { eventId, eventType: event.type, status: "saved" };
+      }
       return this.processGuidedMenuPostback(
         event as LinePostbackEvent,
         eventId,

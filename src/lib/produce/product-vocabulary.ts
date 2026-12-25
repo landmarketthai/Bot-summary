@@ -46,6 +46,12 @@ const MAX_TYPO_DISTANCE = 2;
 const MIN_SHARED_RUN = 4;
 
 /**
+ * Shortest head and tail that must surround a dropped middle word
+ * (กะหล่ำม่วง for กะหล่ำปลีม่วง). One shared letter at an end proves nothing.
+ */
+const MIN_KEPT_END = 3;
+
+/**
  * Basic text normalization only. Alias normalization is a separate explicit
  * step in resolveApprovedProductName, before the canonical dictionary lookup.
  */
@@ -383,12 +389,21 @@ function reviewedAliasTarget(name: string): string | null {
   return CODE_BY_CANONICAL_NAME.has(canonical) ? canonical : null;
 }
 
+/** True when `typed` is a head plus a tail of `candidate` with only a middle part missing. */
+function dropsMiddle(typed: string, candidate: string): boolean {
+  if (candidate.length <= typed.length) return false;
+  for (let head = MIN_KEPT_END; head <= typed.length - MIN_KEPT_END; head += 1) {
+    if (candidate.startsWith(typed.slice(0, head)) && candidate.endsWith(typed.slice(head))) return true;
+  }
+  return false;
+}
+
 interface Scored {
   readonly code: string;
   readonly name: string;
-  /** 0 reviewed alias, 1 typo, 2 shared run. Lower is stronger evidence. */
+  /** 0 reviewed alias, 1 typo, 2 dropped middle, 3 shared run. Lower is stronger evidence. */
   readonly tier: number;
-  /** Within a tier: edit distance, or the negated shared run. Lower is closer. */
+  /** Within a tier: edit distance, missing characters, or the negated shared run. Lower is closer. */
   readonly rank: number;
 }
 
@@ -419,12 +434,17 @@ export function suggestDictionaryProducts(name: string): ProductVocabularySugges
       continue;
     }
 
+    if (dropsMiddle(entered, candidate)) {
+      scored.push({ code, name: candidate, tier: 2, rank: candidate.length - entered.length });
+      continue;
+    }
+
     // Measured against what the operator typed, not against the candidate: a
     // five-character head word shared with ฝรั่ง is not evidence that
     // ฝรั่งสายพันธุ์ใหม่ของสวนลุงมี was meant to be ฝรั่ง.
     const run = longestSharedRun(entered, candidate);
     if (run >= MIN_SHARED_RUN && run * 2 >= entered.length) {
-      scored.push({ code, name: candidate, tier: 2, rank: -run });
+      scored.push({ code, name: candidate, tier: 3, rank: -run });
     }
   }
 
