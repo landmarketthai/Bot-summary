@@ -7,6 +7,7 @@ import {
   finalizeDueSlipBatches,
   finalizeClosingSlipBatches,
   recoverStaleProcessingSlipBatches,
+  hasSlipWork,
   loadSlipBatchHealth,
   parseAbandonedMinutes,
   parseCloseSeconds,
@@ -71,6 +72,22 @@ export async function GET(req: NextRequest) {
   const dbCallMs = SLIP_INGEST_POLICY.functions.dbCallTimeoutMs;
   const recoveryDeadlineMs = startedAtMs + cronRecoveryBudget().hardCapMs;
   const recoverySupabase = createServiceClient({ fetch: deadlineFetch(recoveryDeadlineMs, dbCallMs) });
+
+  // Idle fast path: nothing to recover or finalize, so answer without the ten
+  // calls a full run makes. The first tick of every ten minutes runs in full
+  // regardless: it keeps the health/ledger metrics flowing and bounds the delay
+  // if the probe ever stops covering a sweep.
+  if (new Date(startedAtMs).getUTCMinutes() % 10 >= 2 && !(await hasSlipWork(recoverySupabase))) {
+    const elapsedMs = Date.now() - startedAtMs;
+    logger.info("finalize-slip-batches idle", { elapsedMs });
+    return NextResponse.json({
+      ok: true,
+      idle: true,
+      finalizedCount: 0,
+      elapsedMs,
+      triggeredAt: new Date().toISOString(),
+    });
+  }
   const supabase = createServiceClient({ fetch: deadlineFetch(routeDeadlineMs, dbCallMs) });
 
   // Ingest recovery runs BEFORE finalization: retry due images, drain queue

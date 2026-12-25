@@ -68,8 +68,13 @@ export async function proxy(req: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match every route except Next.js internals and static assets.
+     * Match every route except Next.js internals, static assets, and the
+     * machine-called routes that authenticate themselves: /api/cron/* checks
+     * CRON_SECRET and exactly /api/webhook/line checks the LINE signature.
+     * Those carry no session cookie, so running the proxy for them only spent
+     * CPU building a Supabase client. The pathname checks above stay as the
+     * second line for anything this pattern does not exclude.
      */
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/cron/|api/webhook/line$|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

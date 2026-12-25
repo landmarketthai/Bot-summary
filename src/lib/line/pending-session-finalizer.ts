@@ -1147,6 +1147,42 @@ async function runEntryGateForFinalization(
   };
 }
 
+/**
+ * One cheap read that answers "could any pending_sessions sweep of this cron
+ * tick have work?", so an idle tick can skip all four of them:
+ *   - finalizeDuePendingGenerations: next_attempt_at <= now
+ *   - recoverStrandedPendingCloses, inactivity warning (25 min) and inactivity
+ *     expiry (30 min): open, no close boundary, idle since updated_at
+ *
+ * Deliberately WIDER than those sweeps (24 minutes, not 25, absorbs app/DB clock
+ * skew; their extra conditions are left out). A row matched here that no sweep
+ * wants costs one normal tick; a missed row would delay real work, so a read
+ * error also answers true. The sweeps re-check everything under row locks: this
+ * read decides nothing about a session. Widening a sweep means widening this.
+ */
+export async function hasPendingSessionWork(supabase: Supabase): Promise<boolean> {
+  const now = Date.now();
+  const idleSince = new Date(now - 24 * 60 * 1000).toISOString();
+  const currentEnvironment = getRuntimeEnvironment();
+  let query = (supabase as SupabaseClient)
+    .from("pending_sessions")
+    .select("session_key")
+    .eq("terminalized", false)
+    .or(
+      `next_attempt_at.lte.${new Date(now).toISOString()},`
+      + `and(close_requested_at.is.null,close_event_timestamp_ms.is.null,updated_at.lte.${idleSince})`,
+    );
+  query = currentEnvironment === "production"
+    ? query.or("runtime_environment.eq.production,runtime_environment.is.null")
+    : query.eq("runtime_environment", currentEnvironment);
+  const { data, error } = await query.limit(1);
+  if (error) {
+    logger.warn("pending session work probe failed; running every sweep", { reason: error.message });
+    return true;
+  }
+  return data.length > 0;
+}
+
 export async function finalizeDuePendingGenerations(
   supabase: Supabase,
   push: PushMessage = defaultPush,

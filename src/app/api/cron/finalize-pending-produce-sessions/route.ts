@@ -1,7 +1,10 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { checkCronAuth } from "@/app/api/cron/finalize-slip-batches/auth";
 import { createServiceClient } from "@/lib/supabase/server";
-import { finalizeDuePendingGenerations } from "@/lib/line/pending-session-finalizer";
+import {
+  finalizeDuePendingGenerations,
+  hasPendingSessionWork,
+} from "@/lib/line/pending-session-finalizer";
 import { logger } from "@/lib/logger";
 import {
   processDueProduceNotifications,
@@ -65,8 +68,12 @@ export async function GET(req: NextRequest) {
         });
         return null;
       });
+    let idle = false;
     after(async () => {
       try {
+        // Reconcile just counted the whole queue; on an idle tick a zero needs
+        // no second read. A failed reconcile (null) still recovers.
+        if (idle && (await webhookQueuePromise)?.pending_count === 0) return;
         // Recent rows only; the claim RPC itself refuses anything >60 minutes.
         const recovery = await webhookQueueService.recoverPendingOrderedEvents();
         if (recovery.processed > 0) {
@@ -81,19 +88,24 @@ export async function GET(req: NextRequest) {
     // Resolve/reject the bounded reorder ledger before any closing generation
     // is allowed to enter authoritative Produce persistence.
     const deferredProduceEvents = await processExpiredPendingProduceEvents(supabase);
-    const result = await finalizeDuePendingGenerations(supabase);
+    // Idle fast path: one read replaces the four pending_sessions sweeps when no
+    // session can be due. Every tenth minute sweeps regardless, which bounds the
+    // delay if the probe ever stops covering a sweep. Deferred events above and
+    // notifications below own other tables and always run.
+    idle = new Date().getUTCMinutes() % 10 !== 0 && !(await hasPendingSessionWork(supabase));
+    const result = idle ? null : await finalizeDuePendingGenerations(supabase);
     const notifications = await processDueProduceNotifications(supabase);
     // P1-B: after the scheduled work, retire the generations whose valid close
     // was refused and never resolved. Deliberately last — it only ever touches
     // rows with NO close scheduled, which the finalizer above never looks at.
-    const closeRecovery = await recoverStrandedPendingCloses(supabase);
+    const closeRecovery = idle ? null : await recoverStrandedPendingCloses(supabase);
     // Inactivity lifecycle for OPEN pending sessions: never touches a row any
     // sweep above already claimed (all four require a close boundary this
     // pair deliberately excludes). Warning before expiry, so a session that
     // crosses 30 minutes in one sweep run still gets its 25-minute warning
     // recorded first.
-    const inactivityWarnings = await sweepPendingSessionInactivityWarnings(supabase);
-    const inactivityExpiry = await sweepPendingSessionInactivityExpiry(supabase);
+    const inactivityWarnings = idle ? null : await sweepPendingSessionInactivityWarnings(supabase);
+    const inactivityExpiry = idle ? null : await sweepPendingSessionInactivityExpiry(supabase);
     const webhookQueueReconcile = await webhookQueuePromise;
     const webhookQueue = webhookQueueReconcile && {
       pendingCount: webhookQueueReconcile.pending_count,
@@ -105,6 +117,7 @@ export async function GET(req: NextRequest) {
       surfacedStale: webhookQueueReconcile.surfaced.length,
     };
     logger.info("pending produce finalizer completed", {
+      idle,
       ...result,
       deferredProduceEvents,
       notifications,
@@ -115,6 +128,7 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json({
       ok: true,
+      idle,
       ...result,
       deferredProduceEvents,
       notifications,
