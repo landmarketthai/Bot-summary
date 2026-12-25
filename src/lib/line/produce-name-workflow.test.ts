@@ -28,21 +28,23 @@ class World {
   private documents = 0;
   private presses = 0;
 
-  /** Same rule as the migration's view: a person's answer first, then the latest; NULL keeps the typed name. */
+  /**
+   * Same rule as the migration's view: a person's answer first, then the latest; NULL keeps the typed
+   * name; one more step when the chosen name was itself corrected in the round.
+   */
   view(): Row[] {
     return this.tables.produce_items.map((item) => {
       const session = this.tables.produce_sessions.find((row) => row.id === item.session_id)!;
-      const latest = this.tables.produce_name_corrections
-        .filter((row) => row.produce_item_id === item.id || (
-          row.accountability_round_id != null
-          && row.accountability_round_id === session.accountability_round_id
-          && row.typed_name === item.product_name
-        ))
+      const ofRound = (row: Row, name: string) => row.accountability_round_id != null
+        && row.accountability_round_id === session.accountability_round_id && row.typed_name === name;
+      const winner = (matches: (row: Row) => boolean) => this.tables.produce_name_corrections.filter(matches)
         .sort((a, b) => Number(b.decided_by === "person") - Number(a.decided_by === "person")
-          || Date.parse(b.answered_at) - Date.parse(a.answered_at) || b.id - a.id)[0];
+          || Date.parse(b.answered_at) - Date.parse(a.answered_at) || b.id - a.id)[0]?.canonical_name;
+      const chosen = winner((row) => row.produce_item_id === item.id || ofRound(row, item.product_name));
+      const followed = chosen ? winner((row) => ofRound(row, chosen)) : null;
       return {
         ...item,
-        product_name: latest?.canonical_name ?? item.product_name,
+        product_name: followed ?? chosen ?? item.product_name,
         accountability_round_id: session.accountability_round_id,
         voided_at: session.voided_at,
         transaction_date: DATE, staff_name: "ดำ", market_name: "ทุ่งลานนา",
@@ -293,6 +295,35 @@ test("a learned name does not reach an unanswered line in another unit of the ro
   const [asked] = await world.document("r1", withdraw(TYPED));
   expect(labels(asked)).toContain("ชื่อนี้ถูกแล้ว");
   expect(Object.keys(world.sales("r1"))).toEqual([TYPED]);
+});
+
+test("a return matched to another misspelling follows when that one is corrected, and back", async () => {
+  const world = new World();
+  const other = "กะหล่ำปลมวง";
+  const [withdrawalCard] = await world.document("r1", withdraw(TYPED));
+  const [returnCard] = await world.document("r1", giveBack(other));
+  await world.press(returnCard, TYPED);
+  expect(world.sales("r1")).toEqual({ [TYPED]: [6, 12_000] });
+
+  await world.press(withdrawalCard, RIGHT);
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+  const answers = await loadRoundAnswers(world as never, "r1", [other]);
+  expect(answers.get(other)).toEqual({ kind: "rename", canonicalName: RIGHT });
+
+  await world.press(withdrawalCard, "ชื่อนี้ถูกแล้ว");
+  expect(world.sales("r1")).toEqual({ [TYPED]: [6, 12_000] });
+});
+
+test("voiding the document with the newest answer does not bring back the wrong older one", async () => {
+  const world = new World();
+  const [first] = await world.document("r1", withdraw(TYPED));
+  const [second] = await world.document("r1", withdraw(TYPED));
+  const wrong = labels(first).find((label: string) => label !== RIGHT && label !== "ชื่อนี้ถูกแล้ว");
+  await world.press(first, wrong);
+  await world.press(second, RIGHT);
+  world.tables.produce_sessions[1].voided_at = `${DATE}T05:00:00Z`;
+  const [asked] = await world.document("r2", withdraw(TYPED));
+  expect(heading(asked)).toBe("ชื่อสินค้าไม่ตรงพจนานุกรม");
 });
 
 test("the sender picks a person's answer over a newer learned one, as the view does", async () => {

@@ -131,9 +131,24 @@ async function liveItemIds(client: AnyClient, itemIds: readonly string[]): Promi
 
 /**
  * The round's own answer per typed name, chosen as the view chooses it: a
- * person's before a learned one, then the latest.
+ * person's before a learned one, then the latest, then one step further when
+ * the chosen name was itself corrected in this round.
  */
 export async function loadRoundAnswers(
+  client: AnyClient,
+  accountabilityRoundId: string,
+  typedNames: readonly string[],
+): Promise<Map<string, LearnedName>> {
+  const answers = await roundWinners(client, accountabilityRoundId, typedNames);
+  const targets = [...answers.values()].flatMap((answer) => answer.kind === "rename" ? [answer.canonicalName] : []);
+  const followed = await roundWinners(client, accountabilityRoundId, [...new Set(targets)]);
+  return new Map([...answers].map(([typedName, answer]) => {
+    const next = answer.kind === "rename" ? followed.get(answer.canonicalName) : undefined;
+    return [typedName, next?.kind === "rename" ? next : answer];
+  }));
+}
+
+async function roundWinners(
   client: AnyClient,
   accountabilityRoundId: string,
   typedNames: readonly string[],
@@ -162,13 +177,10 @@ export async function loadLearnedNames(
   const wanted = new Set(names.map((name) => learnedNameKey(name.typedName, name.unit)));
   const typed = [...new Set(names.map((name) => name.typedName))];
   const rows = await readCorrections(client, typed, "decided_by", "person");
-  // An answer given on a voided or replaced document teaches nothing.
-  const live = await liveItemIds(client, [...new Set(rows.map((row) => row.produce_item_id))]);
 
   // One answer per round and typed name, or per item without a round.
   const latest = new Map<string, StoredRow>();
   for (const row of rows) {
-    if (!live.has(row.produce_item_id)) continue;
     const scope = row.accountability_round_id
       ? JSON.stringify([row.accountability_round_id, row.typed_name])
       : row.produce_item_id;
@@ -176,9 +188,14 @@ export async function loadLearnedNames(
     if (!current || isLater(row, current)) latest.set(scope, row);
   }
 
+  // An answer given on a voided or replaced document teaches nothing, and
+  // neither does the older one it had replaced.
+  const live = await liveItemIds(client, [...new Set([...latest.values()].map((row) => row.produce_item_id))]);
+
   // key -> the agreed canonical name (null = keep), or undefined once disputed.
   const agreed = new Map<string, { typedName: string; canonicalName: string | null } | undefined>();
   for (const row of latest.values()) {
+    if (!live.has(row.produce_item_id)) continue;
     const key = learnedNameKey(row.typed_name, row.unit);
     if (!wanted.has(key)) continue;
     if (!agreed.has(key)) {

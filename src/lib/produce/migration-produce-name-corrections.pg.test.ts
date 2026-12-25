@@ -1,6 +1,7 @@
 /**
- * PostgreSQL 17 proof for 20261225130000_produce_name_corrections.sql and
- * 20261225140000_produce_name_corrections_round_scope.sql: the append-only
+ * PostgreSQL 17 proof for 20261225130000_produce_name_corrections.sql,
+ * 20261225140000_produce_name_corrections_round_scope.sql and
+ * 20261225150000_produce_name_corrections_follow.sql: the append-only
  * correction table and the corrected name in the produce views.
  * Plain SQL only, so it also runs where plpgsql cannot be loaded.
  */
@@ -13,6 +14,7 @@ const ROOT = join(import.meta.dir, "..", "..", "..");
 const MIGRATIONS = join(ROOT, "supabase", "migrations");
 const MIGRATION = join(MIGRATIONS, "20261225130000_produce_name_corrections.sql");
 const ROUND_SCOPE = join(MIGRATIONS, "20261225140000_produce_name_corrections_round_scope.sql");
+const FOLLOW = join(MIGRATIONS, "20261225150000_produce_name_corrections_follow.sql");
 const PREVIOUS_VIEWS = join(MIGRATIONS, "20260809045345_p2e_accountability_round_identity_expand.sql");
 const WIN_PSQL = "C:\\Program Files\\PostgreSQL\\17\\bin\\psql.exe";
 const PSQL = existsSync(WIN_PSQL) ? WIN_PSQL : "psql";
@@ -150,7 +152,7 @@ describe.skipIf(!enabled)("produce name corrections on PostgreSQL 17", () => {
     expect(created.code, created.stderr).toBe(0);
     await query(BOOTSTRAP);
     before = await query(SNAPSHOT);
-    for (const migration of [MIGRATION, ROUND_SCOPE]) {
+    for (const migration of [MIGRATION, ROUND_SCOPE, FOLLOW]) {
       const applied = await psql(["-f", migration]);
       expect(applied.code, applied.stderr).toBe(0);
     }
@@ -195,6 +197,20 @@ describe.skipIf(!enabled)("produce name corrections on PostgreSQL 17", () => {
     expect(await nameOf(LATER, "produce_transactions")).toBe("กะหล่ำปลีม่วง");
     expect(await nameOf(ITEM_B)).toBe("แก้วแดง");
     expect(await nameOf(ELSEWHERE)).toBe("กะหล่ำม่วง");
+  });
+
+  test("an answer pointing to another misspelling follows that one's answer, and its undo", async () => {
+    // A is typed กะหล่ำม่วง; B's round answer says it is the same goods.
+    const pointing = `INSERT INTO public.produce_name_corrections
+      (produce_item_id, accountability_round_id, typed_name, unit, canonical_name, decided_by,
+       answered_by_line_user_id, source_id, line_event_id, answered_at)
+      VALUES ('${ITEM_B}', '${ROUND}', 'แก้วแดง', 'โล', 'กะหล่ำม่วง', 'person', 'U1', 'C1', 'p1', '2026-12-25T09:00:00Z');`;
+    await query(pointing);
+    expect(await nameOf(ITEM_B)).toBe("กะหล่ำม่วง");
+    await query(insert({ round: ROUND }));
+    expect(await nameOf(ITEM_B)).toBe("กะหล่ำปลีม่วง");
+    await query(insert({ round: ROUND, canonical: null, event: "e2", at: "2026-12-25T11:00:00Z" }));
+    expect(await nameOf(ITEM_B)).toBe("กะหล่ำม่วง");
   });
 
   test("an answer without a round covers its own item only", async () => {
