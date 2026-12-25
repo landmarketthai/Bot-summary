@@ -6,6 +6,7 @@ export const PRODUCE_NAME_TABLES = [
   "produce_items",
   "produce_sessions",
   "produce_transactions",
+  "produce_transactions_all",
   "produce_name_corrections",
 ] as const;
 
@@ -32,6 +33,23 @@ export class ProduceNameFakeDb {
     return this.tables.produce_name_corrections;
   }
 
+  /** The view: saved rows under their corrected names, latest answer first. */
+  private corrected(): FakeRow[] {
+    return this.tables.produce_items.map((item) => {
+      const session = this.tables.produce_sessions.find((row) => row.id === item.session_id)!;
+      const answer = this.recorded.filter((row) => row.produce_item_id === item.id
+        || (row.accountability_round_id !== null && row.accountability_round_id === session.accountability_round_id
+          && row.typed_name === item.product_name)).at(-1);
+      return {
+        ...item,
+        product_name: answer?.canonical_name ?? item.product_name,
+        base_transaction_type: item.transaction_type,
+        transaction_date: session.session_date,
+        staff_name: "ดำ",
+      };
+    });
+  }
+
   from(table: string) {
     if (!(table in this.tables)) throw new Error(`unexpected table ${table}`);
     const filters: Array<(row: FakeRow) => boolean> = [];
@@ -39,7 +57,8 @@ export class ProduceNameFakeDb {
       this.reads.push(table);
       const error = this.selectErrors[table] ?? null;
       if (error) return { data: null, error };
-      return { data: this.tables[table].filter((row) => filters.every((f) => f(row))), error: null };
+      const rows = table === "produce_transactions_all" ? this.corrected() : this.tables[table];
+      return { data: rows.filter((row) => filters.every((f) => f(row))), error: null };
     };
     const query = {
       select: () => query,
@@ -89,6 +108,7 @@ export class ProduceNameFakeDb {
     owner?: string;
     voided?: boolean;
     price?: number | null;
+    quantity?: number | null;
   }) {
     const sessionId = options.sessionId ?? `session-${options.itemId}`;
     const roundId = options.roundId === undefined ? "round-1" : options.roundId;
@@ -108,7 +128,8 @@ export class ProduceNameFakeDb {
     const row = {
       product_name: name,
       unit: "หัว",
-      quantity: 5,
+      item_number: this.tables.produce_items.filter((item) => item.session_id === sessionId).length + 1,
+      quantity: options.quantity === undefined ? 5 : options.quantity,
       price_per_unit: options.price === undefined ? 20 : options.price,
       transaction_type: type,
     };

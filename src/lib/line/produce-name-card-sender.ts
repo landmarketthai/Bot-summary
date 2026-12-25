@@ -82,7 +82,7 @@ function retryKey(sessionId: string, content: unknown): string {
  * name decides. A return that was never withdrawn outranks the dictionary
  * complaint: a learned name may only be applied if the round holds its target.
  */
-function issuesByItem(
+export function issuesByItem(
   issues: readonly ProduceValidationReconciliation[],
   items: readonly NamedItem[],
 ): Map<NamedItem, NameIssue> {

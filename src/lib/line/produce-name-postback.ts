@@ -20,6 +20,7 @@ import {
   parseProduceNamePostback,
   type ProduceNamePostbackData,
 } from "./produce-name-card";
+import { clip, withNameProgress } from "./produce-name-progress";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyClient = SupabaseClient<any>;
@@ -43,11 +44,6 @@ interface SessionRow {
 
 const text = (value: string): LineApiMessage[] => [{ type: "text", text: value }];
 const invalid = () => text("ปุ่มนี้ใช้ไม่ได้แล้ว");
-
-function clip(value: string): string {
-  const chars = [...value.trim()];
-  return chars.length > 60 ? `${chars.slice(0, 59).join("")}…` : chars.join("");
-}
 
 export async function handleProduceNamePostback(
   client: AnyClient,
@@ -145,15 +141,16 @@ async function answer(
     answered_at: new Date(input.timestampMs).toISOString(),
   })));
 
-  if (shownName === null) return text(`บันทึกแล้ว: ใช้ชื่อ ${clip(typedName)}`);
   const scope = roundId ? "ใช้กับทุกรายการที่พิมพ์ชื่อนี้ในรอบเดียวกัน" : "แก้เฉพาะใบนี้";
   // ponytail: no central price is seeded under the new name. Seeding cannot be
   // undone, and a missing fallback price asks for review while a wrong press
   // would confirm wrong sales.
-  return text(
-    `บันทึกแล้ว: ${clip(typedName)} → ${clip(shownName)}\n${scope}\n`
-      + "ถ้ากดผิด กดปุ่มอื่นในการ์ดเดิมเพื่อเปลี่ยนได้",
-  );
+  const reply = shownName === null
+    ? `บันทึกแล้ว: ใช้ชื่อ ${clip(typedName)}`
+    : `บันทึกแล้ว: ${clip(typedName)} → ${clip(shownName)}\n${scope}\n`
+      + "ถ้ากดผิด กดปุ่มอื่นในการ์ดเดิมเพื่อเปลี่ยนได้";
+  if (session.voided_at) return text(reply);
+  return withNameProgress(client, item.session_id, session.accountability_round_id, reply);
 }
 
 /** A document with no round can only be judged against its own withdrawals. */

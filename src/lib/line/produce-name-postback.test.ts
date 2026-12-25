@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { PRODUCE_NAME_CARD_ENV } from "@/lib/produce/name-corrections";
 import { encodeProduceNamePostback } from "./produce-name-card";
 import { handleProduceNamePostback, PRODUCE_NAME_CARD_ADMIN_ENV } from "./produce-name-postback";
+import { withNameProgress } from "./produce-name-progress";
 import { DATE, ITEM, ProduceNameFakeDb, RIGHT, TYPED } from "./produce-name-test-db";
 
 const INVALID = "ปุ่มนี้ใช้ไม่ได้แล้ว";
@@ -40,11 +41,9 @@ const rename = (itemId: string = ITEM.withdrawal, canonicalName: string = RIGHT)
 const keep = (itemId: string = ITEM.withdrawal) =>
   encodeProduceNamePostback({ produceItemId: itemId, canonicalName: null })!;
 
-async function press(
-  db: ProduceNameFakeDb,
-  data: string,
-  patch: { sourceId?: string; lineUserId?: string | null; eventId?: string; timestampMs?: number } = {},
-) {
+type Patch = { sourceId?: string; lineUserId?: string | null; eventId?: string; timestampMs?: number };
+
+async function pressAll(db: ProduceNameFakeDb, data: string, patch: Patch = {}) {
   const messages = await handleProduceNamePostback(db.asClient(), {
     data,
     sourceId: "G-1",
@@ -53,7 +52,11 @@ async function press(
     timestampMs: Date.parse(`${DATE}T10:00:00Z`),
     ...patch,
   });
-  return messages === null ? null : messages.map((m) => (m as unknown as { text: string }).text).join("\n");
+  return messages === null ? null : messages.map((m) => (m as unknown as { text: string }).text);
+}
+
+async function press(db: ProduceNameFakeDb, data: string, patch: Patch = {}) {
+  return (await pressAll(db, data, patch))?.join("\n") ?? null;
 }
 
 const ids = (db: ProduceNameFakeDb) => db.recorded.map((row) => row.produce_item_id).sort();
@@ -113,7 +116,7 @@ describe("product-name postback", () => {
 
   test("the sender's rename is one row for the whole round", async () => {
     const db = setup();
-    expect(await press(db, rename())).toBe(`บันทึกแล้ว: ${TYPED} → ${RIGHT}\n${ROUND_WIDE}\n${CHANGE}`);
+    expect((await pressAll(db, rename()))![0]).toBe(`บันทึกแล้ว: ${TYPED} → ${RIGHT}\n${ROUND_WIDE}\n${CHANGE}`);
     expect(db.recorded).toEqual([{
       produce_item_id: ITEM.withdrawal,
       accountability_round_id: "round-1",
@@ -141,7 +144,7 @@ describe("product-name postback", () => {
   test("keep covers the same round as a rename, also after a rename", async () => {
     const db = setup();
     await press(db, rename());
-    expect(await press(db, keep(), { eventId: "event-2" })).toBe(`บันทึกแล้ว: ใช้ชื่อ ${TYPED}`);
+    expect((await pressAll(db, keep(), { eventId: "event-2" }))![0]).toBe(`บันทึกแล้ว: ใช้ชื่อ ${TYPED}`);
     expect(db.recorded.slice(1).map((row) => [row.accountability_round_id, row.canonical_name]))
       .toEqual([["round-1", null]]);
   });
@@ -197,6 +200,67 @@ describe("product-name postback", () => {
     const long = "ก".repeat(150);
     const db = new ProduceNameFakeDb();
     db.addDocument({ itemId: ITEM.withdrawal, name: long });
-    expect(await press(db, keep())).toBe(`บันทึกแล้ว: ใช้ชื่อ ${"ก".repeat(59)}…`);
+    expect((await pressAll(db, keep()))![0]).toBe(`บันทึกแล้ว: ใช้ชื่อ ${"ก".repeat(59)}…`);
+  });
+});
+
+describe("what is left after a press", () => {
+  const DONE = "✅ ตรวจชื่อครบแล้ว ไม่ต้องกดอะไรเพิ่ม";
+  const KEPT = `บันทึกแล้ว: ใช้ชื่อ ${TYPED}`;
+  const row = (n: number) => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`;
+
+  /** One document: the pressed misspelling on line 1, then these rows. */
+  function oneDocument(...rows: Array<Partial<Parameters<ProduceNameFakeDb["addDocument"]>[0]>>) {
+    const db = new ProduceNameFakeDb();
+    db.addDocument({ itemId: ITEM.withdrawal, sessionId: "doc" });
+    rows.forEach((options, index) => db.addDocument({ sessionId: "doc", itemId: row(index), ...options }));
+    return db;
+  }
+
+  test.each(["produce_transactions", "produce_transactions_all"])(
+    "a %s read failure after recording leaves today's reply, and the answer is stored",
+    async (table) => {
+      const db = oneDocument();
+      db.selectErrors[table] = { message: "boom" };
+      expect(await pressAll(db, keep())).toEqual([KEPT]);
+      expect(db.recorded).toHaveLength(1);
+    },
+  );
+
+  test("a read that never answers still leaves the confirmation", async () => {
+    const db = oneDocument();
+    const from = db.from.bind(db);
+    db.from = ((table: string) => {
+      const query = from(table);
+      if (table === "produce_transactions_all") query.then = () => new Promise(() => {}) as never;
+      return query;
+    }) as typeof db.from;
+    expect(await withNameProgress(db.asClient(), "doc", "round-1", KEPT, 20)).toEqual([{ type: "text", text: KEPT }]);
+  });
+
+  test("a voided document gets today's reply only", async () => {
+    const db = setup();
+    expect(await pressAll(db, keep(ITEM.voided))).toEqual([KEPT]);
+    expect(db.recorded).toHaveLength(1);
+  });
+
+  test("a summary too long for one LINE message is left out", async () => {
+    const db = oneDocument(...Array.from({ length: 90 }, () => ({ name: "กะหล่ำปลี" })));
+    expect((await pressAll(db, keep()))![1]!.startsWith(`${DONE}\n\n`)).toBe(true);
+    for (let n = 90; n < 160; n += 1) db.addDocument({ sessionId: "doc", itemId: `extra-${n}`, name: "กะหล่ำปลี" });
+    expect(await pressAll(db, keep(), { eventId: "event-2" })).toEqual([KEPT, DONE]);
+  });
+
+  test.each([{ quantity: null }, { price: null }])("an unknown value leaves the summary out: %j", async (missing) => {
+    const db = oneDocument({ name: "กะหล่ำปลี", ...missing });
+    expect(await pressAll(db, keep())).toEqual([KEPT, DONE]);
+  });
+
+  test("a long list of unknown names is cut at ten", async () => {
+    const db = oneDocument(...Array.from({ length: 12 }, (_, index) => ({ name: `ผักสมมติ${"ก".repeat(index + 4)}` })));
+    const second = (await pressAll(db, keep()))![1]!;
+    expect(second).toContain("⚠️ ยังมี 12 ชื่อที่ระบบไม่รู้จัก กรุณาแจ้งผู้ดูแล");
+    expect(second.split("\n\n")[0]!.split("\n").filter((line) => line.startsWith("• "))).toHaveLength(10);
+    expect(second).toContain("…และอีก 2 ชื่อ");
   });
 });
