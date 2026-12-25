@@ -16,6 +16,7 @@ import { validateProduceEntry, type RoundMasterRow } from "@/lib/produce/entry-v
 import { approvedProductCode, canonicalProduceIntakeIdentity, canonicalProduceProductIdentity } from "@/lib/produce/product-vocabulary";
 import { reportCategoryHeading } from "@/lib/produce/product-code/category";
 import { resolveProduceCategory } from "@/lib/summary/produce-category-totals";
+import { documentProductSection } from "@/lib/summary/fruit-coverage";
 import { exactLineTotalScaled, scaledToBaht } from "@/lib/produce/exact-line-total";
 
 const DATE = "2026-10-06";
@@ -1086,6 +1087,13 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["แอปเปิ้งนางฟ้า", "แอปเปิ้ลนางฟ้า", "ม107", "โล", "แอปเปิ้ล"],
     ["เรม่อน", "เลมอน", "ม106", "โล", "เมล่อน"],
     ["เรมอท", "เลมอน", "ม106", "โล", "มะนาว"],
+    ["เซึยนทัอ", "เซียนท้อ", "ม12", "โล", "พุทราจีน"],
+    ["มะม่วงเขียวเสวย", "มะม่วงเขียวเสวย", "ม109", "โล", "มะม่วงแก้วขมิ้น"],
+    ["แคนตาลูป", "แคนตาลูป", "ม110", "ลูก", "แตงไทย"],
+    ["ละมุด", "ละมุด", "ม111", "โล", "ลูกพลับ"],
+    ["เขียวเสวย", "มะม่วงเขียวเสวย", "ม109", "โล", "มะม่วงแก้วขมิ้น"],
+    ["แคนตาลุป", "แคนตาลูป", "ม110", "ลูก", "แตงไทย"],
+    ["ถั่วฝักยาวเขียว", "ถั่วฝักยาว", "ผ42", "กำ", "ถั่วฝักยาวดำ"],
     ["พริกไทยอ่อน", "พริกไทยอ่อน", "ผ171", "แพค", "พริกสด"],
     ["พริกไทย", "พริกไทยอ่อน", "ผ171", "แพค", "พริกสด"],
     ["แก้งขมิ้น", "มะม่วงแก้วขมิ้น", "ม72", "โล", "มะม่วงเบา"],
@@ -1218,6 +1226,10 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     ["แอปเปิ้งนางฟ้า", "แอปเปิ้ลนางฟ้า", "โล", "ลูก"],
     ["เรม่อน", "เลมอน", "โล", "ลูก"],
     ["เรมอท", "เลมอน", "โล", "แพค"],
+    ["เซึยนทัอ", "เซียนท้อ", "โล", "ลูก"],
+    ["เขียวเสวย", "มะม่วงเขียวเสวย", "โล", "ลูก"],
+    ["แคนตาลุป", "แคนตาลูป", "ลูก", "โล"],
+    ["ถั่วฝักยาวเขียว", "ถั่วฝักยาว", "กำ", "แพค"],
     ["พริกไทย", "พริกไทยอ่อน", "แพค", "ถุง"],
     ["แก้งขมิ้น", "มะม่วงแก้วขมิ้น", "โล", "ลูก"],
     ["แอปเป้ลนางฟ้า", "แอปเปิ้ลนางฟ้า", "โล", "ลูก"],
@@ -1398,6 +1410,21 @@ describe("reviewed catalog entries and unit-bound aliases through LINE intake", 
     const result = await finalize(textFor("เมลอน", unit, "เบิก"), []);
     expect(result.items).toMatchObject([{ product_name: "เมลอน", unit, quantity: 2, price_per_unit: 41 }]);
     expect(result.receipt).toContain("ไม่จัดหมวด");
+  });
+
+  it.each([
+    ["เซึยนทัอ", "โล", "เซียนท้อ", "fruit"],
+    ["เขียวเสวย", "กก", "มะม่วงเขียวเสวย", "fruit"],
+    ["แคนตาลุป", "ลูก", "แคนตาลูป", "fruit"],
+    ["ละมุด", "โล", "ละมุด", "fruit"],
+    ["ถั่วฝักยาวเขียว", "กำ", "ถั่วฝักยาว", "vegetable"],
+    ["ถั่วฝักยาวดำ", "กำ", "ถั่วฝักยาวดำ", "vegetable"],
+  ] as const)("classifies the finalized LINE product %s in report totals", async (typed, unit, name, section) => {
+    const result = await finalize(textFor(typed, unit, "เบิก"), []);
+    const [item] = result.items as WeighSession["items"];
+    expect(item.product_name).toBe(name);
+    expect(item.unit).toBe(unit === "กก" ? "โล" : unit);
+    expect(documentProductSection(item.product_name, item.unit ?? "")).toBe(section);
   });
 
   it("accepts the distinct lemon code and keeps melon and lime separate", async () => {
