@@ -78,8 +78,8 @@ async function answer(
   { produceItemId, canonicalName }: ProduceNamePostbackData,
 ): Promise<LineApiMessage[]> {
   // The base table: the views already show the corrected name.
-  const item = await findOne<{ session_id: string; product_name: string }>(
-    client, "produce_items", "session_id, product_name", produceItemId,
+  const item = await findOne<{ session_id: string; product_name: string; unit: string | null }>(
+    client, "produce_items", "session_id, product_name, unit", produceItemId,
   );
   if (!item) return invalid();
   const session = await findOne<SessionRow>(
@@ -88,7 +88,13 @@ async function answer(
     "raw_message_id, line_user_id, voided_at, accountability_round_id",
     item.session_id,
   );
-  if (!session || session.voided_at || !session.raw_message_id) return invalid();
+  if (!session?.raw_message_id) return invalid();
+  const typedName = item.product_name;
+  // A real product may rightly appear elsewhere in the round, so an approved
+  // typed name is corrected in the pressed document only.
+  const roundId = isApprovedProductName(typedName) ? null : session.accountability_round_id;
+  // A round answer outlives a replaced document, so its card can still fix it.
+  if (session.voided_at && !roundId) return invalid();
   const raw = await findOne<{ source_id: string }>(
     client, "raw_messages", "source_id", session.raw_message_id,
   );
@@ -108,17 +114,14 @@ async function answer(
     return invalid();
   }
 
-  const typedName = item.product_name;
-  // A real product may rightly appear elsewhere in the round, so an approved
-  // typed name is corrected in the pressed document only.
-  const covered = await loadSameNameItems(client, {
-    sessionId: item.session_id,
-    accountabilityRoundId: isApprovedProductName(typedName) ? null : session.accountability_round_id,
-    typedName,
-  });
+  // A round answer is one row; it also covers documents saved later.
+  const covered = roundId
+    ? [{ id: produceItemId, unit: item.unit }]
+    : await loadSameNameItems(client, { sessionId: item.session_id, typedName });
   // "duplicate" is a redelivery of an answer already stored: same reply.
   await recordNameCorrections(client, covered.map((row) => ({
     produce_item_id: row.id,
+    accountability_round_id: roundId,
     typed_name: typedName,
     unit: row.unit,
     canonical_name: canonicalName,
@@ -130,11 +133,12 @@ async function answer(
   })));
 
   if (canonicalName === null) return text(`บันทึกแล้ว: ใช้ชื่อ ${clip(typedName)}`);
+  const scope = roundId ? "ใช้กับทุกรายการที่พิมพ์ชื่อนี้ในรอบเดียวกัน" : "แก้เฉพาะใบนี้";
   // ponytail: no central price is seeded under the new name. Seeding cannot be
   // undone, and a missing fallback price asks for review while a wrong press
   // would confirm wrong sales.
   return text(
-    `บันทึกแล้ว: ${clip(typedName)} → ${clip(canonicalName)}\nแก้ ${covered.length} รายการ\n`
+    `บันทึกแล้ว: ${clip(typedName)} → ${clip(canonicalName)}\n${scope}\n`
       + "ถ้ากดผิด กดปุ่มอื่นในการ์ดเดิมเพื่อเปลี่ยนได้",
   );
 }

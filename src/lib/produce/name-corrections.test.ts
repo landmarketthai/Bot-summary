@@ -4,6 +4,7 @@ import {
   isProduceNameCardEnabled,
   learnedNameKey,
   loadLearnedNames,
+  loadRoundAnswers,
   loadSameNameItems,
   PRODUCE_NAME_CARD_ENV,
   recordNameCorrections,
@@ -31,23 +32,45 @@ function row(patch: Partial<NameCorrectionRow> & { produce_item_id: string }) {
   };
 }
 
-function reader(rows: ReturnType<typeof row>[], error: { code: string; message: string } | null = null) {
+/** Answered items are live unless named as voided. */
+function reader(
+  rows: ReturnType<typeof row>[],
+  error: { code: string; message: string } | null = null,
+  voided: string[] = [],
+) {
   const calls: string[][] = [];
   const client = {
-    from: () => ({
-      select: () => ({
+    from: (table: string) => {
+      if (table !== "produce_name_corrections") {
+        const query: any = {
+          select: () => query,
+          in: (_column: string, ids: string[]) => {
+            query.data = table === "produce_items"
+              ? ids.map((id) => ({ id, session_id: `s-${id}` }))
+              : ids.filter((id) => !voided.includes(id.slice(2))).map((id) => ({ id }));
+            return query;
+          },
+          is: () => query,
+          then: (resolve: (value: unknown) => unknown) =>
+            Promise.resolve({ data: query.data, error: null }).then(resolve),
+        };
+        return query;
+      }
+      let matched: Record<string, unknown>[] = rows;
+      const query: any = {
+        select: () => query,
+        eq: (column: string, value: unknown) => { matched = matched.filter((r) => r[column] === value); return query; },
         in: (_column: string, names: string[]) => {
           calls.push(names);
-          const matched = rows.filter((r) => names.includes(r.typed_name));
-          return {
-            order: () => ({
-              range: async (from: number, to: number) =>
-                error ? { data: null, error } : { data: matched.slice(from, to + 1), error: null },
-            }),
-          };
+          matched = matched.filter((r) => names.includes(r.typed_name as string));
+          return query;
         },
-      }),
-    }),
+        order: () => query,
+        range: async (from: number, to: number) =>
+          error ? { data: null, error } : { data: matched.slice(from, to + 1), error: null },
+      };
+      return query;
+    },
   };
   return { client: client as any, calls };
 }
@@ -127,6 +150,30 @@ describe("loadLearnedNames", () => {
       row({ produce_item_id: "a" }),
       row({ produce_item_id: "b", decided_by: "learned", canonical_name: "กะหล่ำปลี" }),
     ])).toEqual({ kind: "rename", canonicalName: RIGHT });
+  });
+
+  test("within a round only the latest answer for the name counts", async () => {
+    const round = { accountability_round_id: "r1" };
+    expect(await learn([
+      { ...row({ produce_item_id: "a", canonical_name: null }), ...round },
+      { ...row({ produce_item_id: "b" }), ...round },
+    ])).toEqual({ kind: "rename", canonicalName: RIGHT });
+  });
+
+  test("an answer given on a voided document is ignored", async () => {
+    const rows = [row({ produce_item_id: "a" }), row({ produce_item_id: "b", canonical_name: "กะหล่ำปลี" })];
+    const learned = await loadLearnedNames(reader(rows, null, ["b"]).client, [{ typedName: TYPED, unit: "หัว" }]);
+    expect(learned.get(learnedNameKey(TYPED, "หัว"))).toEqual({ kind: "rename", canonicalName: RIGHT });
+  });
+
+  test("the round's answer is the person's, then the latest", async () => {
+    const round = { accountability_round_id: "r1" };
+    const rows = [
+      { ...row({ produce_item_id: "a", canonical_name: null }), ...round },
+      { ...row({ produce_item_id: "b", decided_by: "learned", answered_at: "2026-12-26T00:00:00Z" }), ...round },
+      { ...row({ produce_item_id: "c" }), accountability_round_id: "r2" },
+    ];
+    expect([...await loadRoundAnswers(reader(rows).client, "r1", [TYPED])]).toEqual([[TYPED, { kind: "keep" }]]);
   });
 
   test("never renames an approved name or renames to an unapproved one", async () => {
@@ -222,55 +269,30 @@ describe("resolveNameIssues", () => {
 });
 
 describe("loadSameNameItems", () => {
-  const tables: Record<string, Record<string, unknown>[]> = {
-    produce_sessions: [
-      { id: "out", accountability_round_id: "r1", voided_at: null },
-      { id: "back", accountability_round_id: "r1", voided_at: null },
-      { id: "voided", accountability_round_id: "r1", voided_at: "2026-12-25T01:00:00Z" },
-      { id: "elsewhere", accountability_round_id: "r2", voided_at: null },
-      { id: "alone", accountability_round_id: null, voided_at: null },
-    ],
-    produce_items: [
-      { id: "1", session_id: "out", product_name: TYPED, unit: "หัว" },
-      { id: "2", session_id: "out", product_name: "ฝรั่ง", unit: "โล" },
-      { id: "3", session_id: "back", product_name: TYPED, unit: "โล" },
-      { id: "4", session_id: "voided", product_name: TYPED, unit: "หัว" },
-      { id: "5", session_id: "elsewhere", product_name: TYPED, unit: "หัว" },
-      { id: "6", session_id: "alone", product_name: TYPED, unit: "หัว" },
-    ],
-  };
-  function database(failing?: string) {
-    return {
-      from(table: string) {
-        let rows = tables[table]!;
-        const query: any = {
-          select: () => query,
-          eq: (column: string, value: unknown) => { rows = rows.filter((r) => r[column] === value); return query; },
-          is: (column: string, value: unknown) => { rows = rows.filter((r) => r[column] === value); return query; },
-          in: (column: string, values: unknown[]) => { rows = rows.filter((r) => values.includes(r[column])); return query; },
-          then: (resolve: (value: unknown) => unknown) =>
-            Promise.resolve(table === failing
-              ? { data: null, error: { message: "down" } }
-              : { data: rows, error: null }).then(resolve),
-        };
-        return query;
-      },
-    } as any;
+  const rows = [
+    { id: "1", session_id: "out", product_name: TYPED, unit: "หัว" },
+    { id: "2", session_id: "out", product_name: "ฝรั่ง", unit: "โล" },
+    { id: "3", session_id: "out", product_name: TYPED, unit: "โล" },
+    { id: "4", session_id: "back", product_name: TYPED, unit: "หัว" },
+  ];
+  function database(error: { message: string } | null = null) {
+    let matched: Record<string, unknown>[] = rows;
+    const query: any = {
+      select: () => query,
+      eq: (column: string, value: unknown) => { matched = matched.filter((r) => r[column] === value); return query; },
+      then: (resolve: (value: unknown) => unknown) =>
+        Promise.resolve({ data: error ? null : matched, error }).then(resolve),
+    };
+    return { from: () => query } as any;
   }
-  const ids = async (sessionId: string, accountabilityRoundId: string | null) =>
-    (await loadSameNameItems(database(), { sessionId, accountabilityRoundId, typedName: TYPED })).map((r) => r.id);
 
-  test("covers every live document of the round, whatever the unit", async () => {
-    expect(await ids("out", "r1")).toEqual(["1", "3"]);
+  test("covers its own document, whatever the unit", async () => {
+    const found = await loadSameNameItems(database(), { sessionId: "out", typedName: TYPED });
+    expect(found.map((r) => r.id)).toEqual(["1", "3"]);
   });
 
-  test("covers only its own document without a round", async () => {
-    expect(await ids("alone", null)).toEqual(["6"]);
-  });
-
-  test.each(["produce_sessions", "produce_items"])("a failed %s read throws", async (table) => {
-    await expect(loadSameNameItems(database(table), {
-      sessionId: "out", accountabilityRoundId: "r1", typedName: TYPED,
-    })).rejects.toThrow("down");
+  test("a failed read throws", async () => {
+    await expect(loadSameNameItems(database({ message: "down" }), { sessionId: "out", typedName: TYPED }))
+      .rejects.toThrow("down");
   });
 });

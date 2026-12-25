@@ -9,12 +9,17 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildProduceNameCards } from "@/lib/line/produce-name-card";
 import { pushLineMessage } from "@/lib/line/reply";
 import { logger } from "@/lib/logger";
-import { buildWithdrawalMaster, type ProduceValidationReconciliation } from "@/lib/produce/entry-validation";
+import {
+  buildWithdrawalMaster,
+  type ProduceValidationReconciliation,
+  type RoundMasterRow,
+} from "@/lib/produce/entry-validation";
 import { loadRoundMasterRows } from "@/lib/produce/entry-validation-gate";
 import {
   isProduceNameCardEnabled,
+  learnedNameKey,
   loadLearnedNames,
-  loadSameNameItems,
+  loadRoundAnswers,
   recordNameCorrections,
   resolveNameIssues,
   type LearnedName,
@@ -102,22 +107,20 @@ function issuesByItem(
   return byItem;
 }
 
-async function applyLearnedName(
+/** One row covers the round; without a round, each row of the document. */
+async function recordLearnedName(
   input: ProduceNameCardInput,
-  typedName: string,
+  pressed: NamedItem,
+  sameName: readonly NamedItem[],
   canonicalName: string,
 ): Promise<boolean> {
+  const answeredAt = new Date().toISOString();
+  const roundId = input.accountabilityRoundId;
   try {
-    const rows = await loadSameNameItems(input.client, {
-      sessionId: input.sessionId,
-      accountabilityRoundId: input.accountabilityRoundId,
-      typedName,
-    });
-    if (rows.length === 0) return false;
-    const answeredAt = new Date().toISOString();
-    await recordNameCorrections(input.client, rows.map(({ id, unit }) => ({
+    await recordNameCorrections(input.client, (roundId ? [pressed] : sameName).map(({ id, unit }) => ({
       produce_item_id: id,
-      typed_name: typedName,
+      accountability_round_id: roundId,
+      typed_name: pressed.productName,
       unit,
       canonical_name: canonicalName,
       decided_by: "learned" as const,
@@ -160,49 +163,68 @@ async function send(input: ProduceNameCardInput): Promise<void> {
   const byItem = issuesByItem(input.issues, items);
   if (byItem.size === 0) return;
 
+  const names = [...new Set([...byItem.keys()].map((item) => item.productName))];
+  const roundId = input.accountabilityRoundId;
   // A failed read only costs an automatic answer: ask instead.
-  let learned = new Map<string, LearnedName>();
-  try {
-    learned = await loadLearnedNames(client, [...byItem.keys()].map((item) => (
-      { typedName: item.productName, unit: item.unit }
-    )));
-  } catch (error) {
-    logFailure("learned produce names could not be read", sessionId, error);
-  }
-  let withdrawn: string[] = [];
-  if (input.accountabilityRoundId && [...byItem.values()].some((issue) => issue.kind === "product_not_withdrawn")) {
+  let roundRows: RoundMasterRow[] | null = [];
+  if (roundId) {
     try {
-      const rows = await loadRoundMasterRows(client, input.accountabilityRoundId);
-      withdrawn = [...buildWithdrawalMaster(rows).unitsByProduct.keys()];
+      roundRows = await loadRoundMasterRows(client, roundId);
     } catch (error) {
-      logFailure("withdrawn produce names could not be read", sessionId, error);
+      roundRows = null;
+      logFailure("round produce rows could not be read", sessionId, error);
     }
   }
+  const withdrawn = [...buildWithdrawalMaster(roundRows ?? []).unitsByProduct.keys()];
+  // Every line a learned name would reach: this document's, and the round's
+  // lines still shown under the typed name.
+  const lines = [
+    ...items.map((item) => ({ typedName: item.productName, unit: item.unit })),
+    ...(roundRows ?? []).map((row) => ({ typedName: row.product_name, unit: row.unit })),
+  ].filter((line) => names.includes(line.typedName));
 
-  const resolved = [...byItem].map(([item, issue]) => resolveNameIssues({
-    issues: [{ ...issue, itemNumber: item.itemNumber }],
-    learned,
-    items: [item],
-    roundProductNames: withdrawn,
-  }));
+  let answers = new Map<string, LearnedName>();
+  let learned = new Map<string, LearnedName>();
+  try {
+    if (roundId) answers = await loadRoundAnswers(client, roundId, names);
+    if (roundRows) learned = await loadLearnedNames(client, lines.filter((line) => !answers.has(line.typedName)));
+  } catch (error) {
+    logFailure("produce name answers could not be read", sessionId, error);
+  }
+
+  const resolved = [...byItem].map(([item, issue]) => {
+    const key = learnedNameKey(item.productName, item.unit);
+    const answer = answers.get(item.productName) ?? learned.get(key);
+    return resolveNameIssues({
+      issues: [{ ...issue, itemNumber: item.itemNumber }],
+      learned: new Map(answer ? [[key, answer]] : []),
+      items: [item],
+      roundProductNames: withdrawn,
+    });
+  });
   const automatic = resolved.flatMap((result) => result.automatic);
   const ask = resolved.flatMap((result) => result.ask);
   const noChoice = resolved.flatMap((result) => result.noChoice);
 
-  // One write per name: it covers every row of the round under that name.
   const applied: typeof automatic = [];
   const handled = new Set<string>();
   for (const entry of automatic) {
     const typedName = entry.item.productName;
     if (handled.has(typedName)) continue;
     handled.add(typedName);
-    const agreed = automatic.every((other) =>
-      other.item.productName !== typedName || other.canonicalName === entry.canonicalName);
-    if (agreed && await applyLearnedName(input, typedName, entry.canonicalName)) {
-      applied.push(entry);
-      continue;
-    }
-    ask.push({ item: entry.item, kind: "unknown_product_vocabulary", choices: [entry.canonicalName] });
+    // The view already shows the round's own answer. A learned one is written
+    // only if every unit it would reach learned the same name.
+    const done = answers.has(typedName) || (
+      lines.filter((line) => line.typedName === typedName).every((line) => {
+        const other = learned.get(learnedNameKey(line.typedName, line.unit));
+        return other?.kind === "rename" && other.canonicalName === entry.canonicalName;
+      })
+      && await recordLearnedName(
+        input, entry.item, items.filter((item) => item.productName === typedName), entry.canonicalName,
+      )
+    );
+    if (done) applied.push(entry);
+    else ask.push({ item: entry.item, kind: "unknown_product_vocabulary", choices: [entry.canonicalName] });
   }
 
   const settled = new Set(applied.map((entry) => entry.item.productName));

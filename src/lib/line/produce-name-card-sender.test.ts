@@ -71,8 +71,12 @@ const answer = (name: string, canonical: string | null): Row => ({
   decided_by: "person", answered_at: "2026-12-24T00:00:00Z",
 });
 const db = (items: Row[], extra: Record<string, Row[]> = {}) => new Db({
-  produce_items: items,
-  produce_sessions: [{ id: SESSION, accountability_round_id: ROUND, voided_at: null }],
+  // Item 900 is where the earlier answers were given.
+  produce_items: [...items, item(900, "เดิม", { session_id: "earlier" })],
+  produce_sessions: [
+    { id: SESSION, accountability_round_id: ROUND, voided_at: null },
+    { id: "earlier", accountability_round_id: "round-0", voided_at: null },
+  ],
   ...extra,
 });
 const vocabulary = (n: number, name: string, choices: string[] = [RIGHT]): ProduceValidationReconciliation => ({
@@ -134,17 +138,12 @@ describe("produce name card sender", () => {
     expect(client.inserts).toEqual([]);
   });
 
-  it("applies a learned name to every same-name row of the round and offers undo", async () => {
-    const client = db(
-      [item(1, TYPO), item(2, TYPO, { transaction_type: "คืน", session_id: "produce-0" })],
-      { produce_name_corrections: [answer(TYPO, RIGHT)] },
-    );
-    client.tables.produce_sessions.push({ id: "produce-0", accountability_round_id: ROUND, voided_at: null });
+  it("applies a learned name to the whole round with one row and offers undo", async () => {
+    const client = db([item(1, TYPO), item(2, TYPO)], { produce_name_corrections: [answer(TYPO, RIGHT)] });
     const sent = await send(client, [vocabulary(1, TYPO)]);
-    expect(client.inserts.map((r) => [r.produce_item_id, r.typed_name, r.canonical_name, r.decided_by])).toEqual([
-      [uuid(1), TYPO, RIGHT, "learned"],
-      [uuid(2), TYPO, RIGHT, "learned"],
-    ]);
+    expect(client.inserts.map((r) => [
+      r.produce_item_id, r.accountability_round_id, r.typed_name, r.canonical_name, r.decided_by,
+    ])).toEqual([[uuid(1), ROUND, TYPO, RIGHT, "learned"]]);
     const [bubble] = bubbles(sent);
     expect(title(bubble)).toBe("แก้ชื่อให้แล้ว");
     expect(bubble.body.contents[1].text).toBe(`ข้อ 1 · ${TYPO} → ${RIGHT}`);
@@ -152,6 +151,15 @@ describe("produce name card sender", () => {
     expect(bubble.footer.contents[0].action.data).toBe(`pnc1:${uuid(1)}:k:`);
     // A seeded central price cannot be undone, so a learned name seeds none.
     expect(client.rpcCalls).toEqual([]);
+  });
+
+  it("shows the round's own answer without writing again", async () => {
+    const client = db([item(1, TYPO)], {
+      produce_name_corrections: [{ ...answer(TYPO, RIGHT), accountability_round_id: ROUND }],
+    });
+    const sent = await send(client, [vocabulary(1, TYPO)]);
+    expect(bubbles(sent).map(title)).toEqual(["แก้ชื่อให้แล้ว"]);
+    expect(client.inserts).toEqual([]);
   });
 
   it("asks when the learned target was not withdrawn in this round", async () => {

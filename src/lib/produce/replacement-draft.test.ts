@@ -203,10 +203,13 @@ describe("renderReplacementItemLines / buildReplacementSeedText", () => {
 
 // ── findReplacementCandidate ─────────────────────────────────────────────────
 
-function makeFakeSupabase(rows: Array<Record<string, unknown>>) {
+function makeFakeSupabase(rows: Array<Record<string, unknown>>, stored: Array<Record<string, unknown>> = []) {
   const database = {
     from(table: string) {
-      if (table !== "produce_transactions") throw new Error(`unexpected table: ${table}`);
+      if (table !== "produce_transactions" && table !== "produce_items") {
+        throw new Error(`unexpected table: ${table}`);
+      }
+      const source = table === "produce_items" ? stored : rows;
       const filters: Array<{ column: string; value: unknown }> = [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const builder: any = {
@@ -216,7 +219,7 @@ function makeFakeSupabase(rows: Array<Record<string, unknown>>) {
           return builder;
         },
         then: (onFulfilled?: ((value: { data: unknown; error: null }) => unknown) | null) => {
-          const matched = rows.filter((r) => filters.every((f) => r[f.column] === f.value));
+          const matched = source.filter((r) => filters.every((f) => r[f.column] === f.value));
           return Promise.resolve({ data: matched, error: null }).then(onFulfilled ?? undefined);
         },
       };
@@ -246,6 +249,19 @@ describe("findReplacementCandidate", () => {
       expect(result.sessionId).toBe("s1");
       expect(result.items.map((r) => r.item_number)).toEqual([1, 2]);
     }
+  });
+
+  it("returns the stored typed name where the view shows a corrected one", async () => {
+    const common = {
+      session_id: "s1", base_transaction_type: "เบิก", transaction_date: HEADER.date,
+      staff_name: HEADER.staff, market_name: HEADER.market,
+    };
+    const supabase = makeFakeSupabase(
+      [{ ...common, id: "i1", item_number: 1, product_name: "กะหล่ำปลีม่วง" }],
+      [{ id: "i1", session_id: "s1", product_name: "กะหล่ำม่วง" }],
+    );
+    const result = await findReplacementCandidate(supabase, HEADER);
+    expect(result.kind === "found" && result.items.map((r) => r.product_name)).toEqual(["กะหล่ำม่วง"]);
   });
 
   it("refuses (none) when zero sessions match", async () => {
@@ -319,13 +335,15 @@ function makeOrchestrationSupabase(options: {
 }) {
   const database = {
     from(table: string) {
-      if (table !== "produce_transactions") throw new Error(`unexpected table: ${table}`);
+      if (table !== "produce_transactions" && table !== "produce_items") {
+        throw new Error(`unexpected table: ${table}`);
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const builder: any = {
         select: () => builder,
         eq: () => builder,
         then: (onFulfilled?: ((value: { data: unknown; error: null }) => unknown) | null) =>
-          Promise.resolve({ data: options.candidateRows, error: null }).then(onFulfilled ?? undefined),
+          Promise.resolve({ data: table === "produce_items" ? [] : options.candidateRows, error: null }).then(onFulfilled ?? undefined),
       };
       return builder;
     },

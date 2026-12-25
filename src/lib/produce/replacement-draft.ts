@@ -111,7 +111,7 @@ export async function findReplacementCandidate(
   const { data, error } = await supabase
     .from("produce_transactions")
     .select(
-      "session_id, item_number, product_name, price_per_unit, quantity, unit, section, transaction_type, basis_quantity, basis_unit, basis_price, pricing_mode, base_transaction_type",
+      "id, session_id, item_number, product_name, price_per_unit, quantity, unit, section, transaction_type, basis_quantity, basis_unit, basis_price, pricing_mode, base_transaction_type",
     )
     .eq("transaction_date", header.date)
     .eq("staff_name", header.staff)
@@ -119,7 +119,9 @@ export async function findReplacementCandidate(
 
   if (error) throw new Error(`replacement candidate lookup failed: ${error.message}`);
 
-  const rows = (data ?? []) as Array<ReplacementCandidateItemRow & { base_transaction_type: string | null }>;
+  const rows = (data ?? []) as Array<
+    ReplacementCandidateItemRow & { id: string; base_transaction_type: string | null }
+  >;
   const bySession = new Map<string, typeof rows>();
   for (const row of rows) {
     const bucket = bySession.get(row.session_id);
@@ -135,10 +137,17 @@ export async function findReplacementCandidate(
   if (matching.length > 1) return { kind: "ambiguous", count: matching.length };
 
   const [sessionId, items] = matching[0]!;
+  // The view shows corrected names. The draft must repeat what was typed, or a
+  // resend of the original text is no longer recognised as the same goods.
+  const stored = await supabase.from("produce_items").select("id, product_name").eq("session_id", sessionId);
+  if (stored.error) throw new Error(`replacement item lookup failed: ${stored.error.message}`);
+  const typed = new Map((stored.data ?? []).map((row) => [row.id, row.product_name]));
   return {
     kind: "found",
     sessionId,
-    items: [...items].sort((a, b) => a.item_number - b.item_number),
+    items: items
+      .map((row) => ({ ...row, product_name: typed.get(row.id) ?? row.product_name }))
+      .sort((a, b) => a.item_number - b.item_number),
   };
 }
 

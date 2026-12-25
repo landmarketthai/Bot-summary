@@ -29,6 +29,8 @@ const MAX_CHOICES = 3;
 
 export interface NameCorrectionRow {
   produce_item_id: string;
+  /** Set when the answer covers every row of the round under typed_name. */
+  accountability_round_id?: string | null;
   /** The stored produce_items.product_name. */
   typed_name: string;
   unit: string | null;
@@ -61,6 +63,7 @@ export function learnedNameKey(typedName: string, unit: string | null): string {
 interface StoredRow {
   id: number;
   produce_item_id: string;
+  accountability_round_id: string | null;
   typed_name: string;
   unit: string | null;
   canonical_name: string | null;
@@ -72,6 +75,85 @@ function isLater(a: StoredRow, b: StoredRow): boolean {
   return (Date.parse(a.answered_at) - Date.parse(b.answered_at) || a.id - b.id) > 0;
 }
 
+async function readCorrections(
+  client: AnyClient,
+  typedNames: readonly string[],
+  column: "decided_by" | "accountability_round_id",
+  value: string,
+): Promise<StoredRow[]> {
+  const rows: StoredRow[] = [];
+  for (let start = 0; start < typedNames.length; start += CHUNK) {
+    for (let offset = 0; ; offset += PAGE) {
+      const { data, error } = await client
+        .from(TABLE)
+        .select("id, produce_item_id, accountability_round_id, typed_name, unit, canonical_name, decided_by, answered_at")
+        .eq(column, value)
+        .in("typed_name", typedNames.slice(start, start + CHUNK))
+        .order("id", { ascending: true })
+        .range(offset, offset + PAGE - 1);
+      if (error) {
+        // The app may be deployed before the migration is applied.
+        if (error.code === "42P01" || error.code === "PGRST205") return [];
+        throw new Error(`produce name correction lookup failed: ${error.message}`);
+      }
+      const page = (data ?? []) as StoredRow[];
+      rows.push(...page);
+      if (page.length < PAGE) break;
+    }
+  }
+  return rows;
+}
+
+/** The items of these that belong to a document which is not voided. */
+async function liveItemIds(client: AnyClient, itemIds: readonly string[]): Promise<Set<string>> {
+  const items: { id: string; session_id: string }[] = [];
+  for (let start = 0; start < itemIds.length; start += CHUNK) {
+    const { data, error } = await client
+      .from("produce_items")
+      .select("id, session_id")
+      .in("id", itemIds.slice(start, start + CHUNK));
+    if (error) throw new Error(`answered item lookup failed: ${error.message}`);
+    items.push(...((data ?? []) as typeof items));
+  }
+  const sessionIds = [...new Set(items.map((item) => item.session_id))];
+  const live = new Set<string>();
+  for (let start = 0; start < sessionIds.length; start += CHUNK) {
+    const { data, error } = await client
+      .from("produce_sessions")
+      .select("id")
+      .in("id", sessionIds.slice(start, start + CHUNK))
+      .is("voided_at", null);
+    if (error) throw new Error(`answered document lookup failed: ${error.message}`);
+    for (const row of (data ?? []) as { id: string }[]) live.add(row.id);
+  }
+  return new Set(items.filter((item) => live.has(item.session_id)).map((item) => item.id));
+}
+
+/**
+ * The round's own answer per typed name, chosen as the view chooses it: a
+ * person's before a learned one, then the latest.
+ */
+export async function loadRoundAnswers(
+  client: AnyClient,
+  accountabilityRoundId: string,
+  typedNames: readonly string[],
+): Promise<Map<string, LearnedName>> {
+  const rows = await readCorrections(client, typedNames, "accountability_round_id", accountabilityRoundId);
+  const person = (row: StoredRow) => Number(row.decided_by === "person");
+  const winners = new Map<string, StoredRow>();
+  for (const row of rows) {
+    const current = winners.get(row.typed_name);
+    const wins = !current
+      || person(row) > person(current)
+      || (person(row) === person(current) && isLater(row, current));
+    if (wins) winners.set(row.typed_name, row);
+  }
+  return new Map([...winners].map(([typedName, row]) => [
+    typedName,
+    row.canonical_name === null ? { kind: "keep" } : { kind: "rename", canonicalName: row.canonical_name },
+  ]));
+}
+
 /** What people's latest answers agree on. Any disagreement teaches nothing. */
 export async function loadLearnedNames(
   client: AnyClient,
@@ -79,34 +161,24 @@ export async function loadLearnedNames(
 ): Promise<Map<string, LearnedName>> {
   const wanted = new Set(names.map((name) => learnedNameKey(name.typedName, name.unit)));
   const typed = [...new Set(names.map((name) => name.typedName))];
-  const latestByItem = new Map<string, StoredRow>();
+  const rows = await readCorrections(client, typed, "decided_by", "person");
+  // An answer given on a voided or replaced document teaches nothing.
+  const live = await liveItemIds(client, [...new Set(rows.map((row) => row.produce_item_id))]);
 
-  for (let start = 0; start < typed.length; start += CHUNK) {
-    for (let offset = 0; ; offset += PAGE) {
-      const { data, error } = await client
-        .from(TABLE)
-        .select("id, produce_item_id, typed_name, unit, canonical_name, decided_by, answered_at")
-        .in("typed_name", typed.slice(start, start + CHUNK))
-        .order("id", { ascending: true })
-        .range(offset, offset + PAGE - 1);
-      if (error) {
-        // The app may be deployed before the migration is applied.
-        if (error.code === "42P01" || error.code === "PGRST205") return new Map();
-        throw new Error(`produce name correction lookup failed: ${error.message}`);
-      }
-      const page = (data ?? []) as StoredRow[];
-      for (const row of page) {
-        const current = latestByItem.get(row.produce_item_id);
-        if (!current || isLater(row, current)) latestByItem.set(row.produce_item_id, row);
-      }
-      if (page.length < PAGE) break;
-    }
+  // One answer per round and typed name, or per item without a round.
+  const latest = new Map<string, StoredRow>();
+  for (const row of rows) {
+    if (!live.has(row.produce_item_id)) continue;
+    const scope = row.accountability_round_id
+      ? JSON.stringify([row.accountability_round_id, row.typed_name])
+      : row.produce_item_id;
+    const current = latest.get(scope);
+    if (!current || isLater(row, current)) latest.set(scope, row);
   }
 
   // key -> the agreed canonical name (null = keep), or undefined once disputed.
   const agreed = new Map<string, { typedName: string; canonicalName: string | null } | undefined>();
-  for (const row of latestByItem.values()) {
-    if (row.decided_by !== "person") continue;
+  for (const row of latest.values()) {
     const key = learnedNameKey(row.typed_name, row.unit);
     if (!wanted.has(key)) continue;
     if (!agreed.has(key)) {
@@ -201,31 +273,18 @@ export interface SameNameItem {
 }
 
 /**
- * Every live row of the round stored under this typed name, or of the one
- * document when it has no round. An answer must cover them all: correcting only
- * the withdrawal would leave its misspelt return unmatched, and the returned
- * goods would count as sold. Units may differ; the name is what was wrong.
+ * The document's rows stored under this typed name, for an answer that cannot
+ * belong to a round. Units may differ; the name is what was wrong.
  */
 export async function loadSameNameItems(
   client: AnyClient,
-  input: { sessionId: string; accountabilityRoundId: string | null; typedName: string },
+  input: { sessionId: string; typedName: string },
 ): Promise<SameNameItem[]> {
-  let sessionIds = [input.sessionId];
-  if (input.accountabilityRoundId) {
-    const { data, error } = await client
-      .from("produce_sessions")
-      .select("id")
-      .eq("accountability_round_id", input.accountabilityRoundId)
-      .is("voided_at", null);
-    if (error) throw new Error(`round session lookup failed: ${error.message}`);
-    sessionIds = ((data ?? []) as { id: string }[]).map((row) => row.id);
-    if (sessionIds.length === 0) return [];
-  }
   // The base table: the views already show the corrected name.
   const { data, error } = await client
     .from("produce_items")
     .select("id, unit")
-    .in("session_id", sessionIds)
+    .eq("session_id", input.sessionId)
     .eq("product_name", input.typedName);
   if (error) throw new Error(`same-name item lookup failed: ${error.message}`);
   return (data ?? []) as SameNameItem[];

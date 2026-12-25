@@ -7,6 +7,8 @@ import { DATE, ITEM, ProduceNameFakeDb, RIGHT, TYPED } from "./produce-name-test
 const INVALID = "ปุ่มนี้ใช้ไม่ได้แล้ว";
 const FORBIDDEN = "ตอบได้เฉพาะคนที่ส่งรายการนี้หรือแอดมินเท่านั้น";
 const NOT_SAVED = "ยังไม่ได้บันทึก กรุณากดอีกครั้ง";
+const ROUND_WIDE = "ใช้กับทุกรายการที่พิมพ์ชื่อนี้ในรอบเดียวกัน";
+const ONE_DOCUMENT = "แก้เฉพาะใบนี้";
 const CHANGE = "ถ้ากดผิด กดปุ่มอื่นในการ์ดเดิมเพื่อเปลี่ยนได้";
 
 const saved = [PRODUCE_NAME_CARD_ENV, PRODUCE_NAME_CARD_ADMIN_ENV].map(
@@ -78,8 +80,9 @@ describe("product-name postback", () => {
     expect(db.recorded).toEqual([]);
   });
 
-  test("missing item and voided document", async () => {
+  test("missing item, and a voided document whose answer covers only itself", async () => {
     const db = setup();
+    for (const session of db.tables.produce_sessions) if (session.voided_at) session.accountability_round_id = null;
     expect(await press(db, keep("00000000-0000-4000-8000-000000000099"))).toBe(INVALID);
     expect(await press(db, keep(ITEM.voided))).toBe(INVALID);
     expect(db.recorded).toEqual([]);
@@ -108,12 +111,12 @@ describe("product-name postback", () => {
     expect(db.recorded[0]!.answered_by_line_user_id).toBe("U-admin");
   });
 
-  test("the sender's rename covers the round's withdrawal and return only", async () => {
+  test("the sender's rename is one row for the whole round", async () => {
     const db = setup();
-    expect(await press(db, rename())).toBe(`บันทึกแล้ว: ${TYPED} → ${RIGHT}\nแก้ 2 รายการ\n${CHANGE}`);
-    expect(ids(db)).toEqual([ITEM.withdrawal, ITEM.return]);
-    expect(db.recorded[0]).toEqual({
+    expect(await press(db, rename())).toBe(`บันทึกแล้ว: ${TYPED} → ${RIGHT}\n${ROUND_WIDE}\n${CHANGE}`);
+    expect(db.recorded).toEqual([{
       produce_item_id: ITEM.withdrawal,
+      accountability_round_id: "round-1",
       typed_name: TYPED,
       unit: "หัว",
       canonical_name: RIGHT,
@@ -122,30 +125,31 @@ describe("product-name postback", () => {
       source_id: "G-1",
       line_event_id: "event-1",
       answered_at: `${DATE}T10:00:00.000Z`,
-    });
+    }]);
   });
 
   test("an approved typed name covers only the pressed document", async () => {
     const db = new ProduceNameFakeDb();
     db.addDocument({ itemId: ITEM.withdrawal, name: "กะหล่ำปลี" });
     db.addDocument({ itemId: ITEM.return, name: "กะหล่ำปลี", type: "คืน" });
-    await press(db, rename(ITEM.return));
+    expect(await press(db, rename(ITEM.return))).toContain(ONE_DOCUMENT);
     await press(db, keep(ITEM.return), { eventId: "event-2" });
     expect(ids(db)).toEqual([ITEM.return, ITEM.return]);
+    expect(db.recorded.map((row) => row.accountability_round_id)).toEqual([null, null]);
   });
 
-  test("keep covers the same rows as a rename, also after a rename", async () => {
+  test("keep covers the same round as a rename, also after a rename", async () => {
     const db = setup();
     await press(db, rename());
     expect(await press(db, keep(), { eventId: "event-2" })).toBe(`บันทึกแล้ว: ใช้ชื่อ ${TYPED}`);
-    expect(db.recorded.slice(2).map((row) => [row.produce_item_id, row.canonical_name]))
-      .toEqual([[ITEM.withdrawal, null], [ITEM.return, null]]);
+    expect(db.recorded.slice(1).map((row) => [row.accountability_round_id, row.canonical_name]))
+      .toEqual([["round-1", null]]);
   });
 
   test("a withdrawn name outside the dictionary is a valid target", async () => {
     const db = setup();
     db.addDocument({ itemId: "00000000-0000-4000-8000-000000000005", name: "ผักสมมติม่วง" });
-    expect(await press(db, rename(ITEM.return, "ผักสมมติม่วง"))).toContain("แก้ 2 รายการ");
+    expect(await press(db, rename(ITEM.return, "ผักสมมติม่วง"))).toContain(ROUND_WIDE);
   });
 
   test("a document without a round takes its own withdrawals as targets", async () => {
@@ -153,7 +157,7 @@ describe("product-name postback", () => {
     const shared = { roundId: null, sessionId: "solo" };
     db.addDocument({ ...shared, itemId: ITEM.withdrawal, name: "ผักสมมติม่วง" });
     db.addDocument({ ...shared, itemId: ITEM.return, type: "คืน" });
-    expect(await press(db, rename(ITEM.return, "ผักสมมติม่วง"))).toContain("แก้ 1 รายการ");
+    expect(await press(db, rename(ITEM.return, "ผักสมมติม่วง"))).toContain(ONE_DOCUMENT);
   });
 
   test("a target neither in the dictionary nor withdrawn this round", async () => {
@@ -170,7 +174,7 @@ describe("product-name postback", () => {
     const db = setup();
     const first = await press(db, rename());
     expect(await press(db, rename())).toBe(first!);
-    expect(db.recorded).toHaveLength(2);
+    expect(db.recorded).toHaveLength(1);
   });
 
   test.each(["produce_items", "produce_sessions", "raw_messages", "produce_transactions"])(

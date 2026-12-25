@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { parseWeighSession } from "@/lib/parsers/weigh-session/parser";
 import { validateProduceEntry } from "@/lib/produce/entry-validation";
 import { loadRoundMasterRows } from "@/lib/produce/entry-validation-gate";
-import { PRODUCE_NAME_CARD_ENV } from "@/lib/produce/name-corrections";
+import { buildReplacementSeedText, findReplacementCandidate } from "@/lib/produce/replacement-draft";
+import { loadRoundAnswers, PRODUCE_NAME_CARD_ENV } from "@/lib/produce/name-corrections";
 import { calculateSalesReport } from "@/lib/sales/calculate";
 import { sendProduceNameCards } from "./produce-name-card-sender";
 import { handleProduceNamePostback } from "./produce-name-postback";
@@ -27,23 +28,36 @@ class World {
   private documents = 0;
   private presses = 0;
 
-  /** Same rule as the migration's view: the latest answer, NULL keeps the typed name. */
+  /** Same rule as the migration's view: a person's answer first, then the latest; NULL keeps the typed name. */
   view(): Row[] {
     return this.tables.produce_items.map((item) => {
-      const latest = this.tables.produce_name_corrections
-        .filter((row) => row.produce_item_id === item.id)
-        .sort((a, b) => Date.parse(b.answered_at) - Date.parse(a.answered_at) || b.id - a.id)[0];
       const session = this.tables.produce_sessions.find((row) => row.id === item.session_id)!;
+      const latest = this.tables.produce_name_corrections
+        .filter((row) => row.produce_item_id === item.id || (
+          row.accountability_round_id != null
+          && row.accountability_round_id === session.accountability_round_id
+          && row.typed_name === item.product_name
+        ))
+        .sort((a, b) => Number(b.decided_by === "person") - Number(a.decided_by === "person")
+          || Date.parse(b.answered_at) - Date.parse(a.answered_at) || b.id - a.id)[0];
       return {
         ...item,
         product_name: latest?.canonical_name ?? item.product_name,
         accountability_round_id: session.accountability_round_id,
+        voided_at: session.voided_at,
+        transaction_date: DATE, staff_name: "ดำ", market_name: "ทุ่งลานนา",
+        base_transaction_type: item.transaction_type,
       };
     });
   }
 
+  /** What produce_transactions returns: voided documents are gone. */
+  live(): Row[] {
+    return this.view().filter((row) => !row.voided_at);
+  }
+
   from = (table: string) => {
-    let rows = table === "produce_transactions" ? this.view() : this.tables[table];
+    let rows = table === "produce_transactions" ? this.live() : this.tables[table];
     if (!rows) throw new Error(`unexpected table ${table}`);
     const keep = (filter: (row: Row) => boolean) => { rows = rows.filter(filter); return query; };
     const query: any = {
@@ -65,7 +79,7 @@ class World {
   };
 
   /** Validate, save as typed, then send cards: the finalizer's order. */
-  async document(round: string, body: string): Promise<any[]> {
+  async document(round: string, body: string, { cards = true } = {}): Promise<any[]> {
     const parsed = parseWeighSession(body, null);
     expect(parsed.parse_errors).toEqual([]);
     const { reconciliation } = validateProduceEntry({
@@ -83,6 +97,7 @@ class World {
       quantity: item.quantity, price_per_unit: item.price_per_unit, transaction_type: item.transaction_type,
     }));
     const sent: any[] = [];
+    if (!cards) return sent;
     await sendProduceNameCards({
       client: this as never, sessionId: id, accountabilityRoundId: round, chatId: CHAT, businessDate: DATE,
       marketLabel: "ทุ่งลานนา", sellerLabel: "ดำ", issues: reconciliation,
@@ -95,10 +110,13 @@ class World {
     const button = bubble.footer.contents.find((entry: any) => entry.action.label === label);
     expect(button).toBeDefined();
     const n = (this.presses += 1);
+    // Real time, one step apart: a press must not look newer than what follows it.
+    await Bun.sleep(2);
     const reply = await handleProduceNamePostback(this as never, {
       data: button.action.data, sourceId: CHAT, lineUserId: SENDER, eventId: `press-${n}`,
-      timestampMs: Date.now() + n * 1000,
+      timestampMs: Date.now(),
     });
+    await Bun.sleep(2);
     return (reply as any)[0].text;
   }
 
@@ -106,7 +124,7 @@ class World {
   sales(round: string): Row {
     const report = calculateSalesReport({
       businessDate: DATE,
-      rows: this.view().filter((row) => row.accountability_round_id === round).map((row) => ({
+      rows: this.live().filter((row) => row.accountability_round_id === round).map((row) => ({
         sourceId: CHAT, accountabilityRoundId: round, marketName: "ทุ่งลานนา", sessionId: row.session_id,
         sessionKind: "main", productName: row.product_name, unit: row.unit, quantity: row.quantity,
         transactionType: row.transaction_type,
@@ -122,6 +140,11 @@ class World {
 
 const withdraw = (name: string) => `ดำ-ทุ่งลานนา เบิก 25/12/2569\n1.${name} 20บาท\n10หัว\nจบรายการเบิก`;
 const giveBack = (name: string) => `ดำ-ทุ่งลานนา ชั่งคืน 25/12/2569\n1.${name} 20บาท\n4หัว\nจบรายการชั่งคืน`;
+const twoUnits = `ดำ-ทุ่งลานนา เบิก 25/12/2569\n1.${TYPED} 20บาท\n10หัว\n2.${TYPED} 30บาท\n5โล\nจบรายการเบิก`;
+const inKilos = `ดำ-ทุ่งลานนา เบิก 25/12/2569\n1.${TYPED} 30บาท\n5โล\nจบรายการเบิก`;
+const damaged = `ดำ-ทุ่งลานนา คืนเสีย 25/12/2569\n1.${TYPED} 20บาท\n2หัว\nจบรายการคืนเสีย`;
+const wrongChoice = (bubble: any): string =>
+  labels(bubble).find((label: string) => label !== RIGHT && label !== "ชื่อนี้ถูกแล้ว");
 const heading = (bubble: any) => bubble.body.contents[0].text;
 const labels = (bubble: any) => bubble.footer.contents.map((entry: any) => entry.action.label);
 
@@ -139,7 +162,7 @@ test("a pressed name moves the withdrawal and its return together", async () => 
   expect(await world.document("r1", giveBack(TYPED))).toEqual([]);
   expect(world.sales("r1")).toEqual({ [TYPED]: [6, 12_000] });
 
-  expect(await world.press(card, RIGHT)).toContain("แก้ 2 รายการ");
+  expect(await world.press(card, RIGHT)).toContain("ใช้กับทุกรายการที่พิมพ์ชื่อนี้ในรอบเดียวกัน");
   expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
   expect(world.tables.produce_items.map((row) => row.product_name)).toEqual([TYPED, TYPED]);
 });
@@ -151,6 +174,15 @@ test("a return sent after the press is matched without asking again", async () =
   const [notice] = await world.document("r1", giveBack(TYPED));
   expect(heading(notice)).toBe("แก้ชื่อให้แล้ว");
   expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+});
+
+test("every later return of the round is matched, not only the first", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, RIGHT);
+  await world.document("r1", giveBack(TYPED));
+  await world.document("r1", damaged);
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [4, 8_000] });
 });
 
 test("the next round is corrected by itself, and undoing it makes the bot ask again", async () => {
@@ -174,7 +206,7 @@ test("the next round is corrected by itself, and undoing it makes the bot ask ag
 test("a wrong press is fixed on the same card and the right name is learned", async () => {
   const world = new World();
   const [card] = await world.document("r1", withdraw(TYPED));
-  const wrong = labels(card).find((label: string) => label !== RIGHT && label !== "ชื่อนี้ถูกแล้ว");
+  const wrong = wrongChoice(card);
   expect(wrong).toBeDefined();
   await world.press(card, wrong);
   await world.press(card, RIGHT);
@@ -199,4 +231,109 @@ test("keeping the typed name stops the question", async () => {
   await world.press(card, "ชื่อนี้ถูกแล้ว");
   expect(await world.document("r2", withdraw(TYPED))).toEqual([]);
   expect(Object.keys(world.sales("r2"))).toEqual([TYPED]);
+});
+
+test("a return saved without the card sender still matches", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, RIGHT);
+  await world.document("r1", giveBack(TYPED), { cards: false });
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+});
+
+test("undo in one market's round neither breaks nor changes another round", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, RIGHT);
+  const [notice] = await world.document("r2", withdraw(TYPED));
+  await world.press(notice, "ใช้ชื่อเดิม");
+
+  const [again] = await world.document("r1", giveBack(TYPED));
+  expect(heading(again)).toBe("แก้ชื่อให้แล้ว");
+  expect(await world.document("r2", giveBack(TYPED))).toEqual([]);
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+  expect(world.sales("r2")).toEqual({ [TYPED]: [6, 12_000] });
+});
+
+test("a wrong answer on a document that is then voided is not learned", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, wrongChoice(card));
+  world.tables.produce_sessions[0].voided_at = `${DATE}T05:00:00Z`;
+  const [asked] = await world.document("r2", withdraw(TYPED));
+  expect(heading(asked)).not.toBe("แก้ชื่อให้แล้ว");
+  expect(Object.keys(world.sales("r2"))).toEqual([TYPED]);
+});
+
+test("a learned row never overrides a person's answer", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, "ชื่อนี้ถูกแล้ว");
+  world.tables.produce_name_corrections.push({
+    id: 99, produce_item_id: world.tables.produce_items[0].id, accountability_round_id: "r1", typed_name: TYPED,
+    unit: "หัว", canonical_name: RIGHT, decided_by: "learned", answered_at: "2027-01-01T00:00:00Z",
+  });
+  expect(Object.keys(world.sales("r1"))).toEqual([TYPED]);
+});
+
+test("a name in two units with only one learned asks", async () => {
+  const world = new World();
+  const [card] = await world.document("r0", withdraw(TYPED));
+  await world.press(card, RIGHT);
+  const [asked] = await world.document("r1", twoUnits);
+  expect(labels(asked)).toContain("ชื่อนี้ถูกแล้ว");
+  expect(Object.keys(world.sales("r1"))).toEqual([TYPED]);
+});
+
+test("a learned name does not reach an unanswered line in another unit of the round", async () => {
+  const world = new World();
+  const [card] = await world.document("r0", withdraw(TYPED));
+  await world.press(card, RIGHT);
+  await world.document("r1", inKilos);
+  const [asked] = await world.document("r1", withdraw(TYPED));
+  expect(labels(asked)).toContain("ชื่อนี้ถูกแล้ว");
+  expect(Object.keys(world.sales("r1"))).toEqual([TYPED]);
+});
+
+test("the sender picks a person's answer over a newer learned one, as the view does", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, RIGHT);
+  world.tables.produce_name_corrections.unshift({
+    ...world.tables.produce_name_corrections[0], id: 99, decided_by: "learned", canonical_name: "กะหล่ำปลี",
+    answered_at: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const answers = await loadRoundAnswers(world as never, "r1", [TYPED]);
+  expect(answers.get(TYPED)).toEqual({ kind: "rename", canonicalName: RIGHT });
+  expect(Object.keys(world.sales("r1"))).toEqual([RIGHT]);
+});
+
+test("a wrong press is still fixed on the old card after the document was replaced", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  const wrong = labels(card).find((label: string) => label !== RIGHT && label !== "ชื่อนี้ถูกแล้ว");
+  await world.press(card, wrong);
+  await world.document("r1", withdraw(TYPED));
+  world.tables.produce_sessions[0].voided_at = `${DATE}T05:00:00Z`;
+  await world.press(card, RIGHT);
+  await world.document("r1", giveBack(TYPED));
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
+});
+
+test("a replaced document stores the typed name and keeps its correction", async () => {
+  const world = new World();
+  const [card] = await world.document("r1", withdraw(TYPED));
+  await world.press(card, RIGHT);
+
+  const found = await findReplacementCandidate(world as never, {
+    type: "เบิก", staff: "ดำ", market: "ทุ่งลานนา", date: DATE,
+  });
+  if (found.kind !== "found") throw new Error(found.kind);
+  const seed = buildReplacementSeedText(found.items);
+  await world.document("r1", `ดำ-ทุ่งลานนา เบิก 25/12/2569\n${seed}\nจบรายการเบิก`);
+  world.tables.produce_sessions[0].voided_at = `${DATE}T05:00:00Z`;
+  await world.document("r1", giveBack(TYPED));
+
+  expect(world.tables.produce_items.map((row) => row.product_name)).toEqual([TYPED, TYPED, TYPED]);
+  expect(world.sales("r1")).toEqual({ [RIGHT]: [6, 12_000] });
 });
