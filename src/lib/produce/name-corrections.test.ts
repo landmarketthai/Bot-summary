@@ -203,6 +203,14 @@ describe("resolveNameIssues", () => {
     expect(resolve(notWithdrawn, { kind: "keep" }).ask).toHaveLength(1);
   });
 
+  test("offers a return the withdrawn name whose middle word was dropped, and only a withdrawn one", () => {
+    const issues = [{ ...notWithdrawn, suggestions: [] }];
+    const ask = (roundProductNames: string[]) =>
+      resolveNameIssues({ issues, learned: new Map(), items: [item], roundProductNames }).ask;
+    expect(ask([RIGHT])).toEqual([{ item, kind: "product_not_withdrawn", choices: [RIGHT] }]);
+    expect(ask(["ฝรั่ง"])).toEqual([]);
+  });
+
   test("separates issues with nothing to offer and ignores other kinds and unknown items", () => {
     expect(resolve({ ...notWithdrawn, suggestions: [] }))
       .toEqual({ ...empty, noChoice: [{ item, kind: "product_not_withdrawn", choices: [] }] });

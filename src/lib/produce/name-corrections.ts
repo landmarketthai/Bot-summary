@@ -6,7 +6,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeUnitAlias } from "@/lib/parsers/weigh-session/units";
 import type { ProduceValidationReconciliation } from "./entry-validation";
-import { isApprovedProductName, resolveApprovedProductName } from "./product-vocabulary";
+import {
+  isApprovedProductName,
+  resolveApprovedProductName,
+  suggestDictionaryProducts,
+} from "./product-vocabulary";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyClient = SupabaseClient<any>;
@@ -175,7 +179,14 @@ export function resolveNameIssues(input: {
 
     const suggested = issue.kind === "unknown_product_vocabulary"
       ? issue.suggestions.map((suggestion) => suggestion.canonicalName)
-      : issue.suggestions;
+      // A return is compared with the round's names by typing distance alone;
+      // the dictionary also knows dropped words (กะหล่ำม่วง for กะหล่ำปลีม่วง).
+      : [
+          ...issue.suggestions,
+          ...suggestDictionaryProducts(item.productName)
+            .map((suggestion) => suggestion.canonicalName)
+            .filter((name) => withdrawn.has(name)),
+        ];
     const choices = [...new Set(suggested)].slice(0, MAX_CHOICES);
     (choices.length > 0 ? ask : noChoice).push({ item, kind: issue.kind, choices });
   }
@@ -183,14 +194,10 @@ export function resolveNameIssues(input: {
   return { automatic, ask, noChoice };
 }
 
-/** A saved row carrying the name in question, with what price seeding needs. */
+/** A saved row carrying the name in question. */
 export interface SameNameItem {
   id: string;
   unit: string | null;
-  transaction_type: string;
-  price_per_unit: number | null;
-  basis_quantity: number | null;
-  basis_price: number | null;
 }
 
 /**
@@ -217,7 +224,7 @@ export async function loadSameNameItems(
   // The base table: the views already show the corrected name.
   const { data, error } = await client
     .from("produce_items")
-    .select("id, unit, transaction_type, price_per_unit, basis_quantity, basis_price")
+    .select("id, unit")
     .in("session_id", sessionIds)
     .eq("product_name", input.typedName);
   if (error) throw new Error(`same-name item lookup failed: ${error.message}`);

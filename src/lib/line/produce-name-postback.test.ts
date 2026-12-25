@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { PRODUCE_NAME_CARD_ENV } from "@/lib/produce/name-corrections";
+import { encodeProduceNamePostback } from "./produce-name-card";
+import { handleProduceNamePostback, PRODUCE_NAME_CARD_ADMIN_ENV } from "./produce-name-postback";
+import { DATE, ITEM, ProduceNameFakeDb, RIGHT, TYPED } from "./produce-name-test-db";
+
+const INVALID = "ปุ่มนี้ใช้ไม่ได้แล้ว";
+const FORBIDDEN = "ตอบได้เฉพาะคนที่ส่งรายการนี้หรือแอดมินเท่านั้น";
+const NOT_SAVED = "ยังไม่ได้บันทึก กรุณากดอีกครั้ง";
+const CHANGE = "ถ้ากดผิด กดปุ่มอื่นในการ์ดเดิมเพื่อเปลี่ยนได้";
+
+const saved = [PRODUCE_NAME_CARD_ENV, PRODUCE_NAME_CARD_ADMIN_ENV].map(
+  (key) => [key, process.env[key]] as const,
+);
+beforeEach(() => {
+  process.env[PRODUCE_NAME_CARD_ENV] = "true";
+  process.env[PRODUCE_NAME_CARD_ADMIN_ENV] = " U-other-admin , U-admin ";
+});
+afterEach(() => {
+  for (const [key, value] of saved) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+/** Round 1: a withdrawal and its return misspelt in two documents. Plus rows that must not move. */
+function setup() {
+  const db = new ProduceNameFakeDb();
+  db.addDocument({ itemId: ITEM.withdrawal });
+  db.addDocument({ itemId: ITEM.return, type: "คืน" });
+  db.addDocument({ itemId: ITEM.otherRound, roundId: "round-2" });
+  db.addDocument({ itemId: ITEM.voided, voided: true });
+  return db;
+}
+
+const rename = (itemId: string = ITEM.withdrawal, canonicalName: string = RIGHT) =>
+  encodeProduceNamePostback({ produceItemId: itemId, canonicalName })!;
+const keep = (itemId: string = ITEM.withdrawal) =>
+  encodeProduceNamePostback({ produceItemId: itemId, canonicalName: null })!;
+
+async function press(
+  db: ProduceNameFakeDb,
+  data: string,
+  patch: { sourceId?: string; lineUserId?: string | null; eventId?: string; timestampMs?: number } = {},
+) {
+  const messages = await handleProduceNamePostback(db.asClient(), {
+    data,
+    sourceId: "G-1",
+    lineUserId: "U-owner",
+    eventId: "event-1",
+    timestampMs: Date.parse(`${DATE}T10:00:00Z`),
+    ...patch,
+  });
+  return messages === null ? null : messages.map((m) => (m as unknown as { text: string }).text).join("\n");
+}
+
+const ids = (db: ProduceNameFakeDb) => db.recorded.map((row) => row.produce_item_id).sort();
+
+describe("product-name postback", () => {
+  test("another feature's data is not ours", async () => {
+    const db = setup();
+    expect(await press(db, "gpm1:abc")).toBeNull();
+    expect(db.reads).toEqual([]);
+  });
+
+  test("feature off stays out of the way", async () => {
+    process.env[PRODUCE_NAME_CARD_ENV] = "false";
+    const db = setup();
+    expect(await press(db, rename())).toBeNull();
+    expect(await press(db, "pnc1:broken")).toBeNull();
+    expect(db.reads).toEqual([]);
+    expect(db.recorded).toEqual([]);
+  });
+
+  test("malformed data of ours", async () => {
+    const db = setup();
+    expect(await press(db, "pnc1:broken")).toBe(INVALID);
+    expect(db.recorded).toEqual([]);
+  });
+
+  test("missing item and voided document", async () => {
+    const db = setup();
+    expect(await press(db, keep("00000000-0000-4000-8000-000000000099"))).toBe(INVALID);
+    expect(await press(db, keep(ITEM.voided))).toBe(INVALID);
+    expect(db.recorded).toEqual([]);
+  });
+
+  test("another chat, or a document whose chat is unknown", async () => {
+    const db = setup();
+    expect(await press(db, rename(), { sourceId: "G-2" })).toBe(INVALID);
+    db.tables.raw_messages = [];
+    expect(await press(db, rename())).toBe(INVALID);
+    expect(db.recorded).toEqual([]);
+  });
+
+  test("a stranger and a missing user id are refused", async () => {
+    const db = setup();
+    expect(await press(db, rename(), { lineUserId: "U-stranger" })).toBe(FORBIDDEN);
+    expect(await press(db, rename(), { lineUserId: null })).toBe(FORBIDDEN);
+    db.tables.produce_sessions[0]!.line_user_id = null;
+    expect(await press(db, rename(), { lineUserId: null })).toBe(FORBIDDEN);
+    expect(db.recorded).toEqual([]);
+  });
+
+  test("a configured admin may answer", async () => {
+    const db = setup();
+    await press(db, rename(), { lineUserId: "U-admin" });
+    expect(db.recorded[0]!.answered_by_line_user_id).toBe("U-admin");
+  });
+
+  test("the sender's rename covers the round's withdrawal and return only", async () => {
+    const db = setup();
+    expect(await press(db, rename())).toBe(`บันทึกแล้ว: ${TYPED} → ${RIGHT}\nแก้ 2 รายการ\n${CHANGE}`);
+    expect(ids(db)).toEqual([ITEM.withdrawal, ITEM.return]);
+    expect(db.recorded[0]).toEqual({
+      produce_item_id: ITEM.withdrawal,
+      typed_name: TYPED,
+      unit: "หัว",
+      canonical_name: RIGHT,
+      decided_by: "person",
+      answered_by_line_user_id: "U-owner",
+      source_id: "G-1",
+      line_event_id: "event-1",
+      answered_at: `${DATE}T10:00:00.000Z`,
+    });
+  });
+
+  test("an approved typed name covers only the pressed document", async () => {
+    const db = new ProduceNameFakeDb();
+    db.addDocument({ itemId: ITEM.withdrawal, name: "กะหล่ำปลี" });
+    db.addDocument({ itemId: ITEM.return, name: "กะหล่ำปลี", type: "คืน" });
+    await press(db, rename(ITEM.return));
+    await press(db, keep(ITEM.return), { eventId: "event-2" });
+    expect(ids(db)).toEqual([ITEM.return, ITEM.return]);
+  });
+
+  test("keep covers the same rows as a rename, also after a rename", async () => {
+    const db = setup();
+    await press(db, rename());
+    expect(await press(db, keep(), { eventId: "event-2" })).toBe(`บันทึกแล้ว: ใช้ชื่อ ${TYPED}`);
+    expect(db.recorded.slice(2).map((row) => [row.produce_item_id, row.canonical_name]))
+      .toEqual([[ITEM.withdrawal, null], [ITEM.return, null]]);
+  });
+
+  test("a withdrawn name outside the dictionary is a valid target", async () => {
+    const db = setup();
+    db.addDocument({ itemId: "00000000-0000-4000-8000-000000000005", name: "ผักสมมติม่วง" });
+    expect(await press(db, rename(ITEM.return, "ผักสมมติม่วง"))).toContain("แก้ 2 รายการ");
+  });
+
+  test("a document without a round takes its own withdrawals as targets", async () => {
+    const db = new ProduceNameFakeDb();
+    const shared = { roundId: null, sessionId: "solo" };
+    db.addDocument({ ...shared, itemId: ITEM.withdrawal, name: "ผักสมมติม่วง" });
+    db.addDocument({ ...shared, itemId: ITEM.return, type: "คืน" });
+    expect(await press(db, rename(ITEM.return, "ผักสมมติม่วง"))).toContain("แก้ 1 รายการ");
+  });
+
+  test("a target neither in the dictionary nor withdrawn this round", async () => {
+    const db = setup();
+    db.addDocument({ itemId: "00000000-0000-4000-8000-000000000005", name: "ผักรอบอื่น", roundId: "round-2" });
+    db.addDocument({ itemId: "00000000-0000-4000-8000-000000000006", name: "ผักคืนอย่างเดียว", type: "คืน" });
+    for (const name of ["ผักไม่มีจริง", "ผักรอบอื่น", "ผักคืนอย่างเดียว"]) {
+      expect(await press(db, rename(ITEM.withdrawal, name))).toBe(INVALID);
+    }
+    expect(db.recorded).toEqual([]);
+  });
+
+  test("a redelivery gets the same reply and records once", async () => {
+    const db = setup();
+    const first = await press(db, rename());
+    expect(await press(db, rename())).toBe(first!);
+    expect(db.recorded).toHaveLength(2);
+  });
+
+  test.each(["produce_items", "produce_sessions", "raw_messages", "produce_transactions"])(
+    "a %s read error never claims success",
+    async (table) => {
+      const db = setup();
+      db.selectErrors[table] = { message: "boom" };
+      expect(await press(db, rename(ITEM.withdrawal, "ผักไม่มีจริง"))).toBe(NOT_SAVED);
+      expect(db.recorded).toEqual([]);
+    },
+  );
+
+  test("an insert error never claims success", async () => {
+    const db = setup();
+    db.insertError = { code: "XX000", message: "boom" };
+    expect(await press(db, rename())).toBe(NOT_SAVED);
+  });
+
+  test("long names are clipped in the reply", async () => {
+    const long = "ก".repeat(150);
+    const db = new ProduceNameFakeDb();
+    db.addDocument({ itemId: ITEM.withdrawal, name: long });
+    expect(await press(db, keep())).toBe(`บันทึกแล้ว: ใช้ชื่อ ${"ก".repeat(59)}…`);
+  });
+});
